@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  body { height: 400px; padding: 0; overflow: hidden; position: relative;
+    background: radial-gradient(900px 420px at 88% 30%, rgba(34,211,238,.16), transparent 60%),
+                radial-gradient(700px 380px at 70% 110%, rgba(46,230,160,.14), transparent 60%), var(--bg); }
+  .wrap { position: absolute; left: 70px; top: 0; bottom: 0; display: flex; align-items: center; gap: 40px; }
+  .logo { width: 168px; height: 168px; border-radius: 38px; box-shadow: 0 0 0 1px #2b2f44, 0 20px 60px rgba(0,0,0,.6); }
+  .t { font-size: 76px; font-weight: 800; letter-spacing: -1.5px; line-height: 1; }
+  .s { font-size: 26px; color: var(--text); margin-top: 14px; font-weight: 500; }
+  .s2 { font-size: 18px; color: var(--muted); margin-top: 10px; }
+  .chips { margin-top: 22px; display: flex; gap: 10px; }
+  .chip { font-size: 15px; font-weight: 600; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(24,26,38,.8); color: var(--text); }
+  .chip b { color: var(--ok); font-weight: 700; }
+  .ring { position: absolute; right: 70px; top: 50%; transform: translateY(-50%); width: 250px; height: 250px; }
+</style></head>
+<body>
+  <div class="wrap">
+    <img class="logo" src="../../assets/logo256.png" alt="">
+    <div>
+      <div class="t">XR <span class="grad">Net</span></div>
+      <div class="s">Tek tuşla erişim engeli aşma ve ağ hızlandırma</div>
+      <div class="s2">Kurulum yok, ayar yok: AÇ'a bas, uygun yöntemi kendisi bulsun.</div>
+      <div class="chips">
+        <span class="chip"><b>●</b> Windows 10</span>
+        <span class="chip"><b>●</b> Windows 11</span>
+        <span class="chip"><b>●</b> Linux</span>
+        <span class="chip">35 + 35 hızlandırma ayarı</span>
+      </div>
+    </div>
+  </div>
+  <svg class="ring" viewBox="0 0 250 250">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ee6a0"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
+    <circle cx="125" cy="125" r="118" stroke="#1f2b2c" stroke-width="2" fill="none"/>
+    <circle cx="125" cy="125" r="104" stroke="url(#g)" stroke-width="9" fill="#161824"/>
+    <text x="125" y="128" text-anchor="middle" fill="#f2f4fa" font-family="Segoe UI" font-weight="700" font-size="38">KAPAT</text>
+    <circle cx="105" cy="160" r="4" fill="#2ee6a0"/>
+    <text x="114" y="165" fill="#2ee6a0" font-family="Segoe UI" font-size="15">aktif</text>
+  </svg>
+</body></html>

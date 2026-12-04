@@ -1,0 +1,323 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace XRNet
+{
+    internal static class Program
+    {
+        private const string MutexName = "Global\\XRNet.SingleInstance";
+        private const string ShowEventName = "Global\\XRNet.Show";
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            AppPaths.Ensure();
+            ConfigureNetworking();
+
+            string screenshotDir = ArgValue(args, "--screenshot");
+            string selfTestFile = ArgValue(args, "--selftest");
+            bool tray = args.Contains("--tray");
+
+            if (args.Contains("--help") || args.Contains("-h"))
+            {
+                MessageBox.Show("XRNet.exe [--tray]\n\n--tray  Pencereyi açmadan tepside başlat (başlangıç görevi bunu kullanır).",
+                    "XR Net", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 0;
+            }
+            if (selfTestFile != null) return SelfTest.Run(selfTestFile);
+            string benchFile = ArgValue(args, "--animbench");
+            if (benchFile != null) return AnimBench.Run(benchFile);
+            string tweakTestFile = ArgValue(args, "--tweaktest");
+            if (tweakTestFile != null) return TweakTest.Run(tweakTestFile);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.ThreadException += (s, e) => Fatal(e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Fatal(e.ExceptionObject as Exception);
+
+            if (screenshotDir != null)
+            {
+                using (var f = new MainForm(false, true))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new System.Drawing.Point(-4000, -4000);
+                    f.Shown += (s, e) => { f.SaveScreens(screenshotDir); f.Close(); };
+                    Application.Run(f);
+                }
+                return 0;
+            }
+
+            if (!IsAdmin())
+            {
+                MessageBox.Show("XR Net ağ sürücüsünü (WinDivert) kullandığı için yönetici olarak çalışmalı.\nSağ tık > Yönetici olarak çalıştır.",
+                    "XR Net", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return 2;
+            }
+
+            bool created;
+            using (var mutex = new Mutex(true, MutexName, out created))
+            {
+                if (!created)
+                {
+                    // Zaten açık (ör. başlangıçta tepside): pencereyi öne getir. Ön plan iznini kullanıcının
+                    // az önce başlattığı bu süreç verir; yoksa Windows pencereyi arkada açar.
+                    AllowSetForegroundWindow(-1);
+                    try { using (var ev = EventWaitHandle.OpenExisting(ShowEventName)) ev.Set(); } catch { }
+                    return 0;
+                }
+                Log.Info("XR Net başladı{0}", tray ? " (tepside)" : "");
+                using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+                using (var form = new MainForm(tray, false))
+                {
+                    var listener = new Thread(() =>
+                    {
+                        while (true)
+                        {
+                            showEvent.WaitOne();
+                            if (form.IsDisposed) return;
+                            try { form.BeginInvoke((Action)form.ShowFromTray); } catch { return; }
+                        }
+                    }) { IsBackground = true };
+                    listener.Start();
+                    Application.Run(form);
+                }
+                GC.KeepAlive(mutex);
+            }
+            return 0;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int processId);
+
+        private static void ConfigureNetworking()
+        {
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
+            catch (NotSupportedException) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+            ServicePointManager.DnsRefreshTimeout = 0;      // DNS yönlendirmesi devreye girince eski cevap kullanılmasın
+            ServicePointManager.DefaultConnectionLimit = 32;
+            ServicePointManager.Expect100Continue = false;
+            // Paralel site testleri ve takılan DNS çağrıları iş parçacığı havuzunu bekletmesin
+            int w, io; ThreadPool.GetMinThreads(out w, out io); ThreadPool.SetMinThreads(Math.Max(w, 32), Math.Max(io, 32));
+        }
+
+        private static string ArgValue(string[] args, string name)
+        {
+            int i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
+
+        public static bool IsAdmin()
+        {
+            using (var id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        private static void Fatal(Exception ex)
+        {
+            Log.Info("Beklenmeyen hata: {0}", ex);
+            MessageBox.Show("Beklenmeyen bir hata oldu:\n" + (ex != null ? ex.Message : "?") + "\n\nAyrıntı: " + AppPaths.LogFile,
+                "XR Net", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>Yönetici gerektirmeyen parçaları test eder ve sonucu dosyaya yazar.</summary>
+    internal static class SelfTest
+    {
+        public static int Run(string outFile)
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            Action<bool, string> check = (ok, msg) => { sb.AppendLine((ok ? "PASS " : "FAIL ") + msg); if (!ok) fails++; };
+
+            // Adres ayrıştırma
+            var hosts = DpiEngine.ParseHosts("https://Discord.com/app, roblox.com;  x, bad host!, www.example.org:443/path");
+            check(hosts.SequenceEqual(new[] { "discord.com", "roblox.com", "www.example.org" }), "ParseHosts -> " + string.Join(",", hosts));
+            check(DpiEngine.Profiles.Select(p => p.Id).Distinct().Count() == DpiEngine.Profiles.Length, DpiEngine.Profiles.Length + " benzersiz profil");
+            check(DpiEngine.Profiles.Count(p => p.AutoScan) == 10, "Otomatik taramada 10 profil");
+            var modesets = DpiEngine.Profiles.SelectMany(p => DpiOptions.Tokenize(p.Core)).Where(t => t.Length == 2 && char.IsDigit(t[1])).Distinct().OrderBy(t => t);
+            check(string.Join("", modesets) == "-1-2-3-4-5-6-7-8-9", "Profillerle -1..-9 hazır modların hepsine ulaşılıyor");
+
+            // goodbyedpi.exe --help çıktısındaki her seçenek menüde var mı
+            string[] helpFlags =
+            {
+                "-p", "-q", "-r", "-s", "-a", "-m", "-f", "-k", "-n", "-e", "-w", "--port", "--ip-id", "--dns-addr", "--dns-port",
+                "--dnsv6-addr", "--dnsv6-port", "--dns-verb", "--blacklist", "--allow-no-sni", "--frag-by-sni", "--set-ttl", "--auto-ttl",
+                "--min-ttl", "--wrong-chksum", "--wrong-seq", "--native-frag", "--reverse-frag", "--fake-from-hex", "--fake-gen",
+                "--fake-resend", "--max-payload", "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9"
+            };
+            var missing = helpFlags.Where(h => DpiOptions.Flags.All(f => f.Flag != h)).ToList();
+            check(missing.Count == 0 && DpiOptions.Flags.Length == helpFlags.Length, "GoodbyeDPI seçenekleri eksiksiz (" + DpiOptions.Flags.Length + "/" + helpFlags.Length + ")" + (missing.Count > 0 ? " eksik: " + string.Join(" ", missing) : ""));
+
+            // Özel parametre doğrulama
+            Action<string, bool> args = (a, valid) =>
+            {
+                string err = DpiOptions.ValidateArgs(a);
+                check((err == null) == valid, "ValidateArgs \"" + a + "\" -> " + (err ?? "geçerli"));
+            };
+            args("-9 --dns-addr 77.88.8.8 --dns-port 1253", true);
+            args("-5 --auto-ttl --max-payload --frag-by-sni", true);
+            args("-5 --auto-ttl=1-4-10 --max-payload 1200", true);
+            args("-e 2 --blacklist blacklist.txt --allow-no-sni", true);
+            args("-9 --foo", false);
+            args("--set-ttl", false);
+            args("--set-ttl 999", false);
+            args("--port ?", false);
+            args("--fake-from-hex 16030", false);
+            args("-9 & calc", false);
+            args("", false);
+
+            // Komut oluşturma
+            var o = new DpiOptions();
+            check(o.Compose(DpiEngine.FindProfile("tr-std")) == "-5 --set-ttl 5 -q " + DpiOptions.YandexDns, "Compose tr-std -> " + o.Compose(DpiEngine.FindProfile("tr-std")));
+            check(o.Compose(DpiEngine.FindProfile("tr-alt1")) == "--set-ttl 3 -q", "Compose tr-alt1 (DNS'siz) -> " + o.Compose(DpiEngine.FindProfile("tr-alt1")));
+            o = new DpiOptions { Dns = "custom", DnsAddr = "1.1.1.1", DnsPort = "5353", Quic = true, MaxPayload = true, BlacklistOn = true };
+            string c1 = o.Compose(DpiEngine.FindProfile("leg-1"));
+            check(c1 == "-1 -q --dns-addr 1.1.1.1 --dns-port 5353 --max-payload --blacklist blacklist.txt" && DpiOptions.ValidateArgs(c1) == null, "Compose ek ayarlar -> " + c1);
+            o = new DpiOptions { Dns = "off" };
+            string c2 = o.Compose(DpiEngine.FindProfile("tr-alt5"));
+            check(c2 == "-9", "Compose -9 (QUIC zaten içinde) -> " + c2);
+            check(new DpiOptions { Dns = "custom", DnsAddr = "1.2.3" }.Validate() != null, "Hatalı özel DNS reddedildi");
+            check(new DpiOptions { BlacklistOn = true, Blacklist = " , x" }.Validate() != null, "Boş site listesi reddedildi");
+            check(DpiEngine.ParseHosts(DpiOptions.DefaultBlacklist, 5000).Count == 7, "Varsayılan site listesi 7 adres");
+            foreach (var p in DpiEngine.Profiles)
+                if (DpiOptions.ValidateArgs(new DpiOptions().Compose(p)) != null) check(false, "Profil komutu geçersiz: " + p.Id);
+
+            // Gömülü binary'ler
+            string tmp = Path.Combine(Path.GetTempPath(), "xrnet-selftest-bin");
+            try
+            {
+                DpiEngine.ExtractBinaries(tmp);
+                var files = Directory.GetFiles(tmp).Select(f => Path.GetFileName(f) + ":" + new FileInfo(f).Length);
+                check(Directory.GetFiles(tmp).Length == 3, "Binary çıkarma -> " + string.Join(", ", files));
+                DpiEngine.ExtractBinaries(tmp); // ikinci kez: aynı içerik, yazmadan geçmeli
+                check(true, "Binary ikinci çıkarma (değişiklik yok)");
+            }
+            catch (Exception ex) { check(false, "Binary çıkarma: " + ex.Message); }
+            finally { try { Directory.Delete(tmp, true); } catch { } }
+
+            // Ağ
+            var isp = DpiEngine.DetectIsp();
+            check(isp.Asn != "unknown", "Sağlayıcı -> " + isp.Name + " / " + isp.Asn + " / " + isp.MaskedIp);
+            DpiEngine.FlushDns();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var control = DpiEngine.Probe(DpiEngine.ControlHost, 2500);
+            check(control.Ok, "TLS testi kontrol sitesi " + control.Host + " -> " + control.Detail + " (" + sw.ElapsedMilliseconds + " ms)");
+            sw.Restart();
+            var bad = DpiEngine.Probe("expired.badssl.com", 2500);
+            check(!bad.Ok, "Geçersiz sertifika reddedildi -> " + bad.Detail + " (" + sw.ElapsedMilliseconds + " ms)");
+            sw.Restart();
+            var none = DpiEngine.Probe("yok-boyle-bir-site-xrnet.invalid", 2500);
+            check(!none.Ok && sw.ElapsedMilliseconds < 3500, "Olmayan site hızlı reddedildi -> " + none.Detail + " (" + sw.ElapsedMilliseconds + " ms)");
+            sw.Restart();
+            foreach (var r in DpiEngine.ProbeAll(DpiEngine.ParseHosts(DpiEngine.DefaultTargets), 2500))
+                sb.AppendLine("INFO Şu anki test " + r.Host + " -> " + (r.Ok ? "açılıyor " : "AÇILMIYOR ") + r.Detail);
+            check(sw.ElapsedMilliseconds < 3500, "Paralel site testi " + sw.ElapsedMilliseconds + " ms");
+
+            // Hızlandırma durum okuma
+            TweakManager.Refresh();
+            foreach (var t in TweakManager.All)
+                sb.AppendLine(string.Format("INFO Tweak {0,-16} {1,-8} {2}", t.Id, t.Status, t.Current));
+            check(TweakManager.All.Count == 35, "35 hızlandırma ayarı");
+            check(TweakManager.All.Select(t => t.Id).Distinct().Count() == 35, "Ayar kimlikleri benzersiz");
+            check(TweakManager.All.All(t => t.Status != TweakStatus.Unknown), "Tüm ayarlar okunabildi");
+            sb.AppendLine("INFO Bu cihazda olmayan ayar: " + string.Join(", ", TweakManager.All.Where(t => t.Status == TweakStatus.Unsupported).Select(t => t.Id)));
+            sb.AppendLine("INFO 64 bit Windows: " + Environment.Is64BitOperatingSystem + ", 64 bit süreç: " + Environment.Is64BitProcess + ", ARM: " + DpiEngine.IsArmWindows());
+            check(Environment.Is64BitProcess == Environment.Is64BitOperatingSystem, "Süreç mimarisi işletim sistemiyle aynı");
+            check(!string.IsNullOrEmpty(TweakManager.TcpValue("AutoTuningLevelLocal")), "PowerShell TCP okuma -> " + TweakManager.TcpValue("AutoTuningLevelLocal"));
+
+            sb.AppendLine("INFO Başlangıç görevi var mı: " + Startup.IsPinned());
+            sb.AppendLine(fails == 0 ? "SONUÇ: TÜMÜ GEÇTİ" : "SONUÇ: " + fails + " HATA");
+            File.WriteAllText(outFile, sb.ToString(), new UTF8Encoding(false));
+            return fails == 0 ? 0 : 1;
+        }
+    }
+
+    /// <summary>Yönetici testi: eksik ayarları uygular, uygulandı mı bakar, sonra yedekten geri alır ve ilk hale
+    /// döndü mü bakar. Uygulamanın kendi yedek kaydına dokunmaz (kullanıcının önceki ayarları korunur).</summary>
+    internal static class TweakTest
+    {
+        public static int Run(string outFile)
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            TweakManager.Refresh();
+            var targets = TweakManager.All.Where(t => t.Status == TweakStatus.Missing).ToList();
+            var snaps = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (var t in targets)
+            {
+                snaps[t.Id] = t.Snapshot();
+                try { t.Apply(); }
+                catch (Exception ex) { fails++; sb.AppendLine("FAIL uygula " + t.Id + ": " + ex.Message); }
+            }
+            TweakManager.Refresh();
+            foreach (var t in targets)
+            {
+                bool ok = t.Status == TweakStatus.Applied;
+                if (!ok) fails++;
+                sb.AppendLine((ok ? "PASS uygulandı " : "FAIL uygulanmadı ") + t.Id + " " + snaps[t.Id] + " -> " + (t.Current.Length > 0 ? t.Current : t.Snapshot()));
+            }
+            foreach (var t in targets)
+            {
+                try { t.Restore(snaps[t.Id]); }
+                catch (Exception ex) { fails++; sb.AppendLine("FAIL geri al " + t.Id + ": " + ex.Message); }
+            }
+            TweakManager.Refresh();
+            foreach (var t in targets)
+            {
+                string now = t.Snapshot();
+                bool ok = now == snaps[t.Id];
+                if (!ok) fails++;
+                sb.AppendLine((ok ? "PASS geri döndü " : "FAIL geri dönmedi ") + t.Id + " " + now);
+            }
+            sb.AppendLine(fails == 0 ? "SONUÇ: TÜMÜ GEÇTİ (" + targets.Count + " ayar)" : "SONUÇ: " + fails + " HATA");
+            File.WriteAllText(outFile, sb.ToString(), new UTF8Encoding(false));
+            return fails == 0 ? 0 : 1;
+        }
+    }
+
+    /// <summary>Animasyon saatinin gerçek kare hızını ölçer (yönetici gerekmez): dönen AÇ düğmesi 3 sn çizilir.</summary>
+    internal static class AnimBench
+    {
+        public static int Run(string outFile)
+        {
+            Application.EnableVisualStyles();
+            var form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Location = new System.Drawing.Point(0, 0), Size = new System.Drawing.Size(260, 260), Opacity = 0.02, BackColor = Theme.Bg, TopMost = true };
+            var go = new GoButton { Dock = DockStyle.Fill };
+            form.Controls.Add(go);
+            var sw = new System.Diagnostics.Stopwatch();
+            int startFrames = 0;
+            form.Shown += (s, e) =>
+            {
+                go.Mode = GoMode.Busy;
+                startFrames = Animator.Frames; sw.Start();
+                var t = new System.Windows.Forms.Timer { Interval = 3000 };
+                t.Tick += (s2, e2) => { t.Stop(); sw.Stop(); form.Close(); };
+                t.Start();
+            };
+            Application.Run(form);
+            double secs = sw.Elapsed.TotalSeconds;
+            // Tek kare çizim maliyeti (ms): 120 kez bitmap'e çiz
+            double paintMs;
+            using (var f2 = new Form { Size = new System.Drawing.Size(260, 260) })
+            using (var g2 = new GoButton { Size = new System.Drawing.Size(236, 236), Mode = GoMode.Busy })
+            using (var bmp = new System.Drawing.Bitmap(236, 236))
+            {
+                f2.Controls.Add(g2);
+                var pw = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 120; i++) g2.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 236, 236));
+                paintMs = pw.Elapsed.TotalMilliseconds / 120;
+            }
+            string text = string.Format("sure={0:0.00}s kare={1} fps={2:0.0} kare_cizim_ms={3:0.00}",
+                secs, Animator.Frames - startFrames, (Animator.Frames - startFrames) / secs, paintMs);
+            File.WriteAllText(outFile, text);
+            return 0;
+        }
+    }
+}

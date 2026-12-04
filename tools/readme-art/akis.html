@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 34px; margin-top: 34px; position: relative; }
+  .step { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 18px 20px; min-height: 178px; }
+  .num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 16px;
+    background: linear-gradient(135deg, var(--ok), var(--ok2)); color: #0b1714; }
+  .step h3 { font-size: 18px; margin-top: 14px; }
+  .step p { color: var(--muted); font-size: 14.5px; line-height: 1.5; margin-top: 6px; }
+  .step p b { color: var(--text); font-weight: 600; }
+  .step:not(:last-child)::after { content: ""; position: absolute; right: -30px; top: 50%; width: 22px; height: 2px; background: var(--ok); }
+  .step:not(:last-child)::before { content: ""; position: absolute; right: -32px; top: calc(50% - 5px); border: 6px solid transparent; border-left: 9px solid var(--ok); border-right: 0; }
+  .loop { margin: 26px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+  .box { border-radius: 18px; padding: 18px 20px; border: 1px solid var(--line); background: var(--card); display: flex; gap: 14px; align-items: flex-start; }
+  .box h4 { font-size: 17px; }
+  .box p { color: var(--muted); font-size: 14.5px; line-height: 1.5; margin-top: 4px; }
+  .box.ok { border-color: rgba(46,230,160,.45); background: rgba(46,230,160,.06); }
+  .box.re { border-color: rgba(255,200,87,.4); background: rgba(255,200,87,.05); }
+  .box.ok svg { color: var(--ok); } .box.re svg { color: var(--warn); }
+  .foot { margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .pill { font-size: 13.5px; padding: 7px 12px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); }
+  .pill b { color: var(--text); }
+</style></head>
+<body>
+  <h1>AÇ'a bastığında ne olur?</h1>
+  <div class="sub">XR Net, senin hattında çalışan yöntemi birkaç saniyede kendisi bulur ve sonraki açılışlar için hatırlar.</div>
+  <div class="flow">
+    <div class="step"><div class="num">1</div><h3>Son çalışan profil</h3><p>Daha önce işe yarayan profil hemen açılır. İlk açılışta en sık çalışan <b>TR Standart + DNS</b> ile başlar.</p></div>
+    <div class="step"><div class="num">2</div><h3>Bağlantı testi</h3><p>Engelli test sitelerine (<b>discord.com</b>, <b>roblox.com</b>) aynı anda gerçek şifreli bağlantı denenir. En fazla <b>2,5 saniye</b>.</p></div>
+    <div class="step"><div class="num">3</div><h3>Sonuç</h3><p>Siteler açıldıysa iş bitti. Açılmadıysa sıradaki profile geçilir ve test tekrarlanır.</p></div>
+    <div class="step"><div class="num">4</div><h3>Arka planda</h3><p>Pencere kapanınca tepside (Linux'ta serviste) çalışmaya devam eder. Bilgisayar açılınca erişimi kendisi açar.</p></div>
+  </div>
+  <div class="loop">
+    <div class="box ok"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg><div><h4>Açıldı</h4><p>Profil kaydedilir; bir dahaki sefere doğrudan bu profille, genelde 1-2 saniyede bağlanır.</p></div></div>
+    <div class="box re"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg><div><h4>Açılmadı</h4><p>Sıradaki profil denenir: Windows'ta 14, Linux'ta 12 profil. Hiçbiri tutmazsa Günlük ekranında neden yazar.</p></div></div>
+  </div>
+  <div class="foot">
+    <span class="pill">Test sitesi listesini <b>sen</b> değiştirebilirsin</span>
+    <span class="pill">Profil elle de seçilebilir</span>
+    <span class="pill">Windows'ta GoodbyeDPI'ın <b>41 seçeneğinin</b> hepsi Gelişmiş ekranında</span>
+  </div>
+</body></html>

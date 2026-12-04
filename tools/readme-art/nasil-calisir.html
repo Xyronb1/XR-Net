@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .lane { margin-top: 26px; border-radius: 20px; padding: 20px 22px 22px; border: 1px solid var(--line); background: var(--card); }
+  .lane.bad { box-shadow: inset 4px 0 0 var(--bad); }
+  .lane.ok { box-shadow: inset 4px 0 0 var(--ok); }
+  .lane.dns { box-shadow: inset 4px 0 0 var(--ok2); }
+  .head { display: flex; align-items: center; gap: 12px; }
+  .head h2 { font-size: 20px; font-weight: 700; }
+  .row { display: flex; align-items: center; margin-top: 18px; }
+  .node { background: var(--card2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+    display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; min-height: 64px; }
+  .node small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .arrow { flex: 1; height: 2px; background: #3a3f58; position: relative; margin: 0 10px; min-width: 26px; }
+  .arrow::after { content: ""; position: absolute; right: -2px; top: -5px; border: 6px solid transparent; border-left: 9px solid #3a3f58; border-right: 0; }
+  .arrow.ok { background: var(--ok); } .arrow.ok::after { border-left-color: var(--ok); }
+  .arrow.bad { background: var(--bad); } .arrow.bad::after { border-left-color: var(--bad); }
+  .pkt { display: flex; gap: 8px; }
+  .p { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; border-radius: 10px; padding: 10px 12px; border: 1px dashed #4a5070; background: #121420; }
+  .p b { color: var(--warn); font-weight: 700; }
+  .p.half b { color: var(--ok2); }
+  .dpi { border-color: #5a4630; background: #221d1a; }
+  .end-bad { color: var(--bad); border-color: rgba(255,93,108,.5); background: rgba(255,93,108,.08); }
+  .end-ok { color: var(--ok); border-color: rgba(46,230,160,.5); background: rgba(46,230,160,.08); }
+  .note { margin-top: 14px; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+  .note b { color: var(--text); }
+</style></head>
+<body>
+  <h1>Engel nasıl çalışır, <span class="grad">XR Net</span> nasıl aşar?</h1>
+  <div class="sub">Sağlayıcılar engeli çoğunlukla DPI (derin paket incelemesi) ile uygular: şifreli bağlantının ilk paketindeki site adını okur ve bağlantıyı keser.</div>
+
+  <div class="lane bad">
+    <div class="head"><span class="tag bad">XR Net kapalı</span><h2>Site adı tek parça gider, filtre okur ve keser</h2></div>
+    <div class="row">
+      <div class="node"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><div>Bilgisayarın<small>tarayıcı / Discord</small></div></div>
+      <div class="arrow"></div>
+      <div class="pkt"><div class="p">TLS Merhaba · site adı: <b>discord.com</b></div></div>
+      <div class="arrow"></div>
+      <div class="node dpi"><svg class="ic" viewBox="0 0 24 24" style="color:#ffc857"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><div>Sağlayıcının filtresi<small>"discord.com" listede</small></div></div>
+      <div class="arrow bad"></div>
+      <div class="node end-bad"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg><div>Bağlantı sıfırlandı<small style="color:#ff9aa4">site açılmaz</small></div></div>
+    </div>
+  </div>
+
+  <div class="lane ok">
+    <div class="head"><span class="tag ok">XR Net açık</span><h2>Aynı paket parçalanır, filtre adı bütün olarak göremez</h2></div>
+    <div class="row">
+      <div class="node"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><div>Bilgisayarın<small>+ XR Net</small></div></div>
+      <div class="arrow"></div>
+      <div class="pkt"><div class="p half">… site adı: <b>disc</b></div><div class="p half"><b>ord.com</b> …</div></div>
+      <div class="arrow"></div>
+      <div class="node dpi"><svg class="ic" viewBox="0 0 24 24" style="color:#ffc857"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><div>Sağlayıcının filtresi<small>adı eşleştiremez, geçirir</small></div></div>
+      <div class="arrow ok"></div>
+      <div class="node end-ok"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg><div>Site açılır<small style="color:#8ff0c8">sunucu parçaları birleştirir</small></div></div>
+    </div>
+    <div class="note">Parçalamanın yanında gerektiğinde <b>sahte paket</b> (filtreye ulaşıp siteye ulaşmayan kısa ömürlü paket), <b>ters sıra</b> ve <b>TLS kaydı bölme</b> yöntemleri de kullanılır. Hangisinin işe yarayacağını XR Net senin hattında deneyerek bulur.</div>
+  </div>
+
+  <div class="lane dns">
+    <div class="head"><span class="tag info">DNS engeli</span><h2>Sağlayıcının DNS'i yanlış adres verirse</h2></div>
+    <div class="row">
+      <div class="node"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><div>"discord.com nerede?"<small>DNS sorgusu</small></div></div>
+      <div class="arrow ok"></div>
+      <div class="node"><svg class="ic" viewBox="0 0 24 24" style="color:#22d3ee"><path d="M4 12h12M12 6l6 6-6 6"/></svg><div>XR Net yönlendirir<small>standart 53 yerine 1253 portu</small></div></div>
+      <div class="arrow ok"></div>
+      <div class="node"><svg class="ic" viewBox="0 0 24 24" style="color:#22d3ee"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><div>Yandex DNS · 77.88.8.8:1253<small>sağlayıcı bu sorguya karışmaz</small></div></div>
+      <div class="arrow ok"></div>
+      <div class="node end-ok"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg><div>Doğru adres<small style="color:#8ff0c8">"+ DNS" profilleri</small></div></div>
+    </div>
+  </div>
+</body></html>

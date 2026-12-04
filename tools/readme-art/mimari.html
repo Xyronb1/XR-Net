@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 30px; }
+  .col { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 20px; }
+  .col h2 { font-size: 21px; display: flex; align-items: center; gap: 10px; }
+  .col h2 svg { color: var(--ok2); }
+  .stack { margin-top: 16px; display: flex; flex-direction: column; align-items: stretch; }
+  .lay { background: var(--card2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .lay b { font-size: 15.5px; }
+  .lay .mono { color: var(--ok2); font-size: 13.5px; }
+  .lay p { color: var(--muted); font-size: 13.5px; margin-top: 3px; line-height: 1.45; }
+  .lay.hot { border-color: rgba(46,230,160,.5); background: linear-gradient(180deg, rgba(46,230,160,.08), rgba(34,211,238,.04)); }
+  .down { height: 22px; position: relative; }
+  .down::before { content: ""; position: absolute; left: 50%; top: 2px; bottom: 6px; width: 2px; background: #3a3f58; }
+  .down::after { content: ""; position: absolute; left: calc(50% - 5px); bottom: 0; border: 6px solid transparent; border-top: 8px solid #3a3f58; border-bottom: 0; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .side { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mini { border: 1px dashed #3a3f58; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+  .mini b { color: var(--text); display: block; font-size: 14px; margin-bottom: 2px; }
+  .net { text-align: center; font-weight: 700; color: var(--ok); }
+</style></head>
+<body>
+  <h1>İçeride ne var?</h1>
+  <div class="sub">İki sürüm aynı işi yapar ama her işletim sisteminin kendi araçlarını kullanır.</div>
+  <div class="cols">
+    <div class="col">
+      <h2><svg class="ic" viewBox="0 0 24 24"><path d="M3 5.5l7.5-1v7H3zM12 4.3L21 3v8.5h-9zM3 13h7.5v7l-7.5-1zM12 13h9v8l-9-1.3z"/></svg>Windows 10 / 11</h2>
+      <div class="stack">
+        <div class="lay"><b>XRNet.exe</b> <span class="mono">· tek dosya</span><p>Arayüz, tepsi simgesi, bağlantı testi, profil seçimi ve hızlandırma ayarları.</p></div>
+        <div class="down"></div>
+        <div class="lay hot"><b>GoodbyeDPI 0.2.3</b> <span class="mono">· exe'nin içinde gömülü</span><p>İlk açılışta Program Files\XR Net\bin klasörüne çıkarılır (oraya sadece yönetici yazabilir).</p></div>
+        <div class="down"></div>
+        <div class="lay"><b>WinDivert sürücüsü</b><p>Paketleri ağ kartına gitmeden yakalar; parçalar, sahte paket ekler, DNS'i yönlendirir.</p></div>
+        <div class="down"></div>
+        <div class="lay net">İnternet</div>
+      </div>
+      <div class="side">
+        <div class="mini"><b>Açılışta başlama</b>Görev Zamanlayıcı görevi; her açılışta UAC sormadan tepside başlar.</div>
+        <div class="mini"><b>Hızlandırma</b>35 ayar: netsh, kayıt defteri ve güç planı. Eski değerler yedeklenir.</div>
+      </div>
+    </div>
+    <div class="col">
+      <h2><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>Linux</h2>
+      <div class="stack">
+        <div class="lay"><b>Arayüz</b> <span class="mono">· 127.0.0.1:47820</span><p>Uygulama menüsünden açılan pencere ya da terminalde <span class="mono">xrnet</span> komutu.</p></div>
+        <div class="down"></div>
+        <div class="lay"><b>xrnet servisi</b> <span class="mono">· root</span><p>systemd, OpenRC, runit ve SysV desteklenir. Python 3.6+ yeterli, ek Python paketi gerekmez.</p></div>
+        <div class="down"></div>
+        <div class="lay"><b>nftables / iptables yönlendirme</b><p>Sadece seçili sitelere (ya da hepsine) giden bağlantılar yerel aracıya çevrilir.</p></div>
+        <div class="down"></div>
+        <div class="two">
+          <div class="lay hot"><b>Yerel aracı</b> <span class="mono">:47811</span><p>İlk paketi böler, sırasını değiştirir, sahte paket ekler.</p></div>
+          <div class="lay hot"><b>DNS yönlendirici</b> <span class="mono">:47853</span><p>Sorguları Yandex DNS'e 1253 portundan sorar.</p></div>
+        </div>
+        <div class="down"></div>
+        <div class="lay net">İnternet</div>
+      </div>
+      <div class="side">
+        <div class="mini"><b>Açılışta başlama</b>Servis olarak kurulur; bilgisayar açılınca erişimi kendisi açar.</div>
+        <div class="mini"><b>Hızlandırma</b>35 sysctl ayarı. Kalıcı dosya: /etc/sysctl.d/99-xrnet.conf.</div>
+      </div>
+    </div>
+  </div>
+</body></html>

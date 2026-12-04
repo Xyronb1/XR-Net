@@ -1,0 +1,448 @@
+<div align="center">
+
+<a id="top"></a>
+
+<img src="assets/readme/banner.png" alt="XR Net: tek tuşla erişim engeli aşma ve ağ hızlandırma" width="100%" />
+
+<br />
+
+**Engelli sitelere tek tuşla erişim ve 35 ayarlık ağ hızlandırma.<br />Windows 10, Windows 11 ve Linux için; ayar bilgisi gerektirmez.**
+
+<br />
+
+<a href="#-kurulum"><img src="https://img.shields.io/badge/indir-windows%20%7C%20linux-ffffff?style=for-the-badge&labelColor=000000" alt="İndir" /></a>
+<a href="#-nasıl-çalışır"><img src="https://img.shields.io/badge/nasıl-çalışır%3F-ffffff?style=for-the-badge&labelColor=000000" alt="Nasıl çalışır?" /></a>
+
+<br /><br />
+
+<a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Xyronb1/XR-Net?style=flat-square&color=000000&label=s%C3%BCr%C3%BCm&logo=github&logoColor=white" alt="Son sürüm" /></a>
+<img src="https://img.shields.io/badge/Windows-10%20%7C%2011-000000?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 ve 11" />
+<img src="https://img.shields.io/badge/Linux-Pardus%20%7C%20Debian%20%7C%20Ubuntu%20%7C%20Fedora%20%7C%20Arch-000000?style=flat-square&logo=linux&logoColor=white" alt="Linux" />
+<img src="https://img.shields.io/badge/hızlandırma-35%20%2B%2035%20ayar-000000?style=flat-square" alt="35 + 35 hızlandırma ayarı" />
+<img src="https://img.shields.io/badge/dil-Türkçe-000000?style=flat-square" alt="Türkçe" />
+<img src="https://img.shields.io/badge/lisans-MIT-000000?style=flat-square" alt="MIT lisansı" />
+
+<br /><br />
+
+[Neden XR Net?](#-neden-xr-net) ·
+[Ekran görüntüleri](#-ekran-görüntüleri) ·
+[Nasıl çalışır?](#-nasıl-çalışır) ·
+[Kurulum](#-kurulum) ·
+[Kullanım](#-kullanım) ·
+[Hızlandırma](#-hızlandırma-ayarları) ·
+[Desteklenen sistemler](#-desteklenen-sistemler) ·
+[Güvenlik](#-güvenlik-ve-gizlilik) ·
+[SSS](#-sık-sorulan-sorular)
+
+</div>
+
+<br />
+
+## ✦ Neden XR Net?
+
+Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, anlaşılmaz parametreler ve "hangisi bende çalışıyor?" denemeleriyle gelir. XR Net bu işi tek pencereye indirir:
+
+- **Tek tuş.** `AÇ`'a basarsın; XR Net senin hattında çalışan yöntemi gerçek bağlantı testiyle kendisi bulur ve hatırlar.
+- **Ayar bilmen gerekmez.** Profil seçimi, DNS yönlendirmesi ve hız ayarları otomatik. İsteyen her şeyi elle de seçebilir.
+- **Görünmeden çalışır.** Pencereyi kapatınca tepside (Linux'ta serviste) çalışmaya devam eder; bilgisayar açılınca erişimi kendisi açar.
+- **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
+- **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
+- **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.
+
+<br />
+
+## ✦ Ekran görüntüleri
+
+### Windows
+
+<table>
+<tr>
+<td width="50%"><img src="assets/readme/windows-erisim.png" alt="Windows: erişim açık" /><p align="center"><sub><b>Erişim</b>: tek tuş, bağlantı durumu ve test siteleri</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-hizlandir.png" alt="Windows: hızlandırma ayarları" /><p align="center"><sub><b>Hızlandır</b>: hız testi ve 35 ağ ayarı</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/readme/windows-gelismis.png" alt="Windows: gelişmiş ayarlar" /><p align="center"><sub><b>Gelişmiş</b>: otomatik, profil seçimi ya da özel parametre</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-gunluk.png" alt="Windows: günlük" /><p align="center"><sub><b>Günlük</b>: ne denendi, ne çalıştı</sub></p></td>
+</tr>
+</table>
+
+### Linux (Pardus 25.2 üzerinde)
+
+<table>
+<tr>
+<td width="50%"><img src="assets/readme/linux-erisim.png" alt="Linux: erişim açık" /><p align="center"><sub><b>Erişim</b>: aynı arayüz, tarayıcı penceresinde</sub></p></td>
+<td width="50%"><img src="assets/readme/linux-hizlandir.png" alt="Linux: hızlandırma ayarları" /><p align="center"><sub><b>Hızlandır</b>: 35 Linux ağ ayarı</sub></p></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/readme/linux-terminal.png" alt="Linux: terminalden kullanım" width="70%" /><p align="center"><sub>Terminalden de kullanılabilir: <code>xrnet status</code>, <code>xrnet on</code>, <code>xrnet off</code></sub></p></td>
+</tr>
+</table>
+
+<br />
+
+## ✦ Nasıl çalışır?
+
+### Engel nasıl uygulanır, XR Net nasıl aşar?
+
+Türkiye'deki sağlayıcılar erişim engelini büyük oranda **DPI (derin paket incelemesi)** ile uygular. Bir siteye bağlandığında tarayıcının gönderdiği ilk şifreli paket, gidilen sitenin adını (SNI) açık metin olarak taşır. Sağlayıcının filtresi bu adı okur; ad engelli listedeyse bağlantıyı sıfırlar.
+
+XR Net bu ilk paketi filtrenin okuyamayacağı şekilde gönderir: paketi site adının ortasından böler, gerekirse sahte bir paket ya da ters sıra kullanır. Filtre adı bütün olarak göremez ve bağlantıyı geçirir; karşıdaki sunucu ise parçaları sorunsuz birleştirir. Engel DNS üzerinden uygulanıyorsa sorgular, sağlayıcının karışmadığı bir porttan (Yandex DNS, 1253) sorulur.
+
+<img src="assets/readme/nasil-calisir.png" alt="Engel nasıl çalışır ve XR Net nasıl aşar" width="100%" />
+
+> [!NOTE]
+> XR Net trafiği başka bir sunucuya taşımaz; bu bir VPN değildir. Bağlantıların doğrudan siteye gider, IP adresin değişmez ve hızın düşmez. Yalnızca ilk paketlerin şekli değişir.
+
+### `AÇ`'a bastığında ne olur?
+
+<img src="assets/readme/akis.png" alt="Bağlantı akışı: son profil, bağlantı testi, sonuç, arka plan" width="100%" />
+
+1. Son çalışan profil hemen açılır (ilk açılışta en sık çalışan **TR Standart + DNS**).
+2. Engelli test sitelerine (`discord.com`, `roblox.com`) aynı anda gerçek şifreli bağlantı denenir; test en fazla 2,5 saniye sürer.
+3. Siteler açıldıysa profil kaydedilir. Açılmadıysa sıradaki profil denenir (Windows'ta 14, Linux'ta 12 profil).
+4. XR Net arka planda çalışmaya devam eder ve bir sonraki açılışta doğrudan çalışan profille başlar.
+
+### İçeride ne var?
+
+<img src="assets/readme/mimari.png" alt="Windows ve Linux sürümlerinin iç yapısı" width="100%" />
+
+| | Windows | Linux |
+|---|---|---|
+| **Paket işleme** | [GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) 0.2.3 + [WinDivert](https://github.com/basil00/WinDivert) sürücüsü, exe'nin içine gömülü | Yerel aracı (şeffaf proxy) + nftables / iptables yönlendirmesi |
+| **DNS** | GoodbyeDPI DNS yönlendirmesi → Yandex `77.88.8.8:1253` | Yerel DNS yönlendirici → Yandex `77.88.8.8:1253` |
+| **Arayüz** | Yerel WinForms penceresi + tepsi simgesi | `127.0.0.1:47820` adresinde yerel web arayüzü + `xrnet` komutu |
+| **Açılışta başlama** | Görev Zamanlayıcı görevi (UAC sormadan, tepside) | systemd, OpenRC, runit ya da SysV servisi |
+| **Hızlandırma** | netsh, kayıt defteri, güç planı (35 ayar) | sysctl (35 ayar), kalıcı dosya `/etc/sysctl.d/99-xrnet.conf` |
+| **Bağımlılık** | Yok (Windows'taki .NET Framework 4 yeterli) | Python 3.6+ ve nftables ya da iptables (kurulum eksikse yükler) |
+
+<br />
+
+## ✦ Kurulum
+
+### Windows 10 / 11
+
+**PowerShell'i aç** (Başlat → "PowerShell" yaz → Enter) ve şu komutu yapıştır:
+
+```powershell
+irm https://raw.githubusercontent.com/Xyronb1/XR-Net/main/install.ps1 | iex
+```
+
+Komut son sürümü indirir, SHA-256 özetini doğrular, Masaüstüne `XRNet.exe` olarak kaydeder ve açar. Windows yönetici izni sorar; onaylaman yeterli.
+
+<details>
+<summary><b>Betik kullanmadan indirmek istersen</b></summary>
+
+<br />
+
+Sadece indirip açan tek satır:
+
+```powershell
+iwr https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.exe -OutFile "$([Environment]::GetFolderPath('Desktop'))\XRNet.exe" -UseBasicParsing; Start-Process "$([Environment]::GetFolderPath('Desktop'))\XRNet.exe"
+```
+
+Ya da [Sürümler](../../releases/latest) sayfasından `XRNet.exe` dosyasını indirip çift tıkla. Dosyanın özetini kontrol etmek için:
+
+```powershell
+Get-FileHash .\XRNet.exe -Algorithm SHA256
+```
+
+Çıkan değer, sürüm sayfasındaki `SHA256SUMS.txt` ile aynı olmalı.
+
+</details>
+
+İlk açılışta XR Net kendini `C:\Program Files\XR Net` klasörüne kopyalar ve başlangıca sabitler. Masaüstündeki dosyayı sonradan silebilirsin.
+
+### Linux
+
+Terminali aç ve şu komutu yapıştır:
+
+```bash
+curl -fsSL https://github.com/Xyronb1/XR-Net/releases/latest/download/xrnet-linux.tar.gz | tar xz && cd xrnet-linux && sh install.sh
+```
+
+Sisteminde `curl` yoksa `wget` ile:
+
+```bash
+wget -qO- https://github.com/Xyronb1/XR-Net/releases/latest/download/xrnet-linux.tar.gz | tar xz && cd xrnet-linux && sh install.sh
+```
+
+Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi). Sonra:
+
+- Uygulama menüsünde ve masaüstünde **XR Net** simgesi oluşur.
+- XR Net servis olarak kurulur; bilgisayar açılınca arka planda başlar ve erişimi kendisi açar.
+- Günlük kullanımda `sudo` gerekmez: simgeye tıklaman ya da terminale `xrnet` yazman yeterli.
+
+<details>
+<summary><b>Kurulum betiği ne yapar?</b></summary>
+
+<br />
+
+- Python 3.6 veya üstünü arar; yoksa dağıtımın paket yöneticisiyle kurar (apt, dnf, yum, zypper, pacman, apk, xbps, eopkg, urpmi, emerge).
+- nftables ya da iptables yoksa aynı şekilde kurar.
+- Dosyaları `/opt/xrnet` içine kopyalar, `xrnet` komutunu `/usr/local/bin` altına ekler.
+- Sistemdeki başlatıcıyı algılar ve servisi ona göre kurar: systemd, OpenRC, runit ya da SysV.
+- Arayüze sadece kurulumu yapan kullanıcının erişebilmesi için bir erişim anahtarı oluşturur.
+
+</details>
+
+<br />
+
+## ✦ Kullanım
+
+### Windows
+
+| Ne yapmak istiyorsun? | Nasıl? |
+|---|---|
+| Erişimi aç / kapat | Ortadaki büyük tuşa bas |
+| Başka siteler de açılsın | **Açılmayan siteler** kutusuna ekle (virgülle ayır), **Kaydet** |
+| Pencereyi gizle | Sağ üstteki **X**: uygulama kapanmaz, sağ alttaki gizli simgelere (^) iner |
+| Açılışta başlamasın | Üstteki **Başlangıçta sabit** yazısına tıkla |
+| İnterneti hızlandır | **Hızlandır** → **HEPSİNİ UYGULA** (ya da tek tek seç) |
+| Ayarları eski haline getir | **Hızlandır** → **Geri al** |
+| Profili elle seç | **Gelişmiş** → **Profil seç**; GoodbyeDPI'ın 41 seçeneği **Özel** sekmesinde |
+
+### Linux
+
+Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açman yeterli. Terminalden de yönetebilirsin:
+
+| Komut | Ne yapar? |
+|---|---|
+| `xrnet` | Arayüzü açar |
+| `xrnet on` | Erişimi açar, uygun profili bulur |
+| `xrnet off` | Erişimi kapatır |
+| `xrnet status` | Durumu, profili ve test sitelerini gösterir |
+| `xrnet selftest` | Kendi kendini test eder (internete çıkmadan) |
+| `xrnet selftest --live` | Profilleri gerçek bağlantıyla dener ve sonuçları listeler |
+
+<br />
+
+## ✦ Hızlandırma ayarları
+
+Her iki sürümde de ağ performansına en çok etki eden, belirli bir donanıma ya da oyuna özel olmayan **35 genel ayar** var. Hepsi tek tuşla uygulanır; uygulanmadan önce her ayarın eski değeri yedeklenir ve **Geri al** ile aynen geri yazılır. Bilgisayarında bulunmayan bir özelliğe ait ayar (örneğin Wi-Fi kartı olmayan masaüstünde Wi-Fi ayarı) "Yok" / "desteklenmiyor" olarak gösterilir ve dokunulmaz.
+
+<details>
+<summary><b>Windows: 35 ayarın tam listesi</b></summary>
+
+<br />
+
+| # | Ayar | # | Ayar |
+|---|---|---|---|
+| 1 | TCP Auto-Tuning: normal | 19 | TCP zaman damgaları kapalı |
+| 2 | CUBIC tıkanıklık kontrolü | 20 | Görev boşaltma (offload) açık |
+| 3 | Receive Side Scaling (RSS) | 21 | MTU yolu keşfi açık |
+| 4 | Ağ kısıtlaması (throttling) kapalı | 22 | QoS bant rezervi %0 |
+| 5 | Nagle algoritması kapalı | 23 | Teslim İyileştirme P2P kapalı |
+| 6 | Wi-Fi güç tasarrufu kapalı (prizde) | 24 | DNS negatif önbellek kapalı |
+| 7 | İlk tıkanıklık penceresi: 10 | 25 | DNS hata önbelleği kapalı |
+| 8 | Receive Segment Coalescing (RSC) | 26 | Ad çözümleme önceliği |
+| 9 | Boştan sonra pencere sıfırlama kapalı | 27 | LLMNR kapalı |
+| 10 | İlk zaman aşımı: 2 sn | 28 | Çoklu DNS sorgusu kapalı |
+| 11 | Sistem yanıt önceliği | 29 | IPv4 öncelikli |
+| 12 | PCIe güç tasarrufu kapalı (prizde) | 30 | Hızlı UDP gönderimi |
+| 13 | Paket birleştirme filtresi kapalı | 31 | USB seçmeli askıya alma kapalı (prizde) |
+| 14 | TCP pencere ölçekleme (RFC 1323) | 32 | Bellek baskısı koruması kapalı |
+| 15 | Port havuzu: 49 bin port | 33 | Ağ paylaşımı kısıtlaması kapalı |
+| 16 | TIME_WAIT süresi: 30 sn | 34 | Ağ paylaşımında büyük paket |
+| 17 | SYN yeniden deneme: 2 | 35 | Ağ paylaşımı önbellekleri |
+| 18 | Non-SACK RTT dayanıklılığı kapalı | | |
+
+Ayarlar `netsh`, kayıt defteri ve güç planı üzerinden uygulanır; durumları Windows'un diline bağlı olmadan okunur. Yedekler `HKLM\SOFTWARE\XRNet` altında tutulur.
+
+</details>
+
+<details>
+<summary><b>Linux: 35 ayarın tam listesi</b></summary>
+
+<br />
+
+| # | Ayar | sysctl anahtarı |
+|---|---|---|
+| 1 | BBR tıkanıklık kontrolü | `net.ipv4.tcp_congestion_control` |
+| 2 | fq paket zamanlayıcı | `net.core.default_qdisc` |
+| 3 | En büyük alma tamponu: 16 MB | `net.core.rmem_max` |
+| 4 | En büyük gönderme tamponu: 16 MB | `net.core.wmem_max` |
+| 5 | TCP alma penceresi: 16 MB'a kadar | `net.ipv4.tcp_rmem` |
+| 6 | TCP gönderme penceresi: 16 MB'a kadar | `net.ipv4.tcp_wmem` |
+| 7 | Wi-Fi güç tasarrufu kapalı | `iw` ya da NetworkManager |
+| 8 | Boştan sonra yavaş başlama kapalı | `net.ipv4.tcp_slow_start_after_idle` |
+| 9 | TCP Fast Open | `net.ipv4.tcp_fastopen` |
+| 10 | Düşük gecikmeli gönderim kuyruğu | `net.ipv4.tcp_notsent_lowat` |
+| 11 | MTU yoklama | `net.ipv4.tcp_mtu_probing` |
+| 12 | Ağ kartı kuyruğu: 16384 | `net.core.netdev_max_backlog` |
+| 13 | Varsayılan soket tamponu: 256 KB | `net.core.rmem_default`, `net.core.wmem_default` |
+| 14 | UDP en küçük tampon: 16 KB | `net.ipv4.udp_rmem_min`, `net.ipv4.udp_wmem_min` |
+| 15 | Paket işleme bütçesi: 600 | `net.core.netdev_budget` |
+| 16 | Paket işleme süresi: 8 ms | `net.core.netdev_budget_usecs` |
+| 17 | TCP pencere ölçekleme | `net.ipv4.tcp_window_scaling` |
+| 18 | Seçici onay (SACK) | `net.ipv4.tcp_sack` |
+| 19 | Çift paket bildirimi (D-SACK) | `net.ipv4.tcp_dsack` |
+| 20 | TCP zaman damgaları | `net.ipv4.tcp_timestamps` |
+| 21 | Alma tamponu otomatik ayarı | `net.ipv4.tcp_moderate_rcvbuf` |
+| 22 | Bağlantı kuyruğu: 8192 | `net.core.somaxconn` |
+| 23 | SYN kuyruğu: 8192 | `net.ipv4.tcp_max_syn_backlog` |
+| 24 | Port havuzu: 55 bin port | `net.ipv4.ip_local_port_range` |
+| 25 | TIME_WAIT portlarını yeniden kullan | `net.ipv4.tcp_tw_reuse` |
+| 26 | Kapanış bekleme süresi: 15 sn | `net.ipv4.tcp_fin_timeout` |
+| 27 | SYN yeniden deneme: 3 | `net.ipv4.tcp_syn_retries` |
+| 28 | Kopuk bağlantı tespiti: ~100 sn | `net.ipv4.tcp_retries2` |
+| 29 | Canlı tutma: 5 dk | `net.ipv4.tcp_keepalive_time` |
+| 30 | Canlı tutma yoklaması: 30 sn x 5 | `net.ipv4.tcp_keepalive_intvl`, `net.ipv4.tcp_keepalive_probes` |
+| 31 | Eski bağlantı ölçümlerini kullanma | `net.ipv4.tcp_no_metrics_save` |
+| 32 | Sahte zaman aşımı tespiti (F-RTO) | `net.ipv4.tcp_frto` |
+| 33 | MTU yolu keşfi açık | `net.ipv4.ip_no_pmtu_disc` |
+| 34 | Soket ek belleği: 64 KB | `net.core.optmem_max` |
+| 35 | Bağlantı takip tablosu: 262 bin | `net.netfilter.nf_conntrack_max` |
+
+Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tampon 32 MB ise 16 MB'a indirilmez).
+
+</details>
+
+<br />
+
+## ✦ Desteklenen sistemler
+
+| Sistem | Mimari | Durum |
+|---|---|---|
+| Windows 10 (21H2) | 64 bit | ✅ Test edildi |
+| Windows 10 | 32 bit | ☑️ Destekleniyor |
+| Windows 11 | 64 bit | ☑️ Destekleniyor |
+| Windows (ARM işlemci) | ARM64 | ❌ Desteklenmiyor (WinDivert sürücüsü ARM için yok) |
+| Pardus 25.2 (Debian 13 tabanlı) | 64 bit | ✅ Test edildi (kurulum, 35 ayar, gerçek engel testi) |
+| Debian, Ubuntu, Linux Mint, Zorin, elementary | 64 bit | ☑️ Destekleniyor |
+| Fedora, RHEL, Rocky, AlmaLinux | 64 bit | ☑️ Destekleniyor |
+| Arch, Manjaro, EndeavourOS | 64 bit | ☑️ Destekleniyor |
+| openSUSE, Alpine, Void, Solus, Mageia, Gentoo | 64 bit | ☑️ Destekleniyor |
+
+> [!IMPORTANT]
+> **Linux dağıtımları hakkında not:** XR Net'in Linux sürümü, yalnızca dağıtımlar arasında ortak olan bileşenleri (Python 3 standart kütüphanesi, Linux çekirdeğinin sysctl arayüzü, nftables / iptables ve yaygın servis yöneticileri) kullanacak şekilde tasarlanmıştır. Bu nedenle yaygın dağıtımların büyük çoğunluğunda sorunsuz çalışması beklenmektedir. Ancak uygulama şu ana kadar yalnızca **Pardus 25.2** üzerinde uçtan uca test edilmiştir; tabloda "Destekleniyor" olarak işaretlenen dağıtımlarda ayrıca doğrulanmamıştır. Özellikle standart dışı çekirdek yapılandırmasına, salt okunur sistem dosyalarına (ör. Fedora Silverblue, NixOS) ya da alışılmadık bir servis yöneticisine sahip sistemlerde beklenmedik davranışlarla karşılaşılabilir. Böyle bir durumda `xrnet selftest` çıktısıyla birlikte [bir hata kaydı açmanız](../../issues/new) sorunun hızla çözülmesine yardımcı olacaktır.
+
+<br />
+
+## ✦ Güvenlik ve gizlilik
+
+- **Veri toplanmaz.** XR Net hesap istemez, kullanım istatistiği göndermez, reklam içermez.
+- **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için Yandex DNS, sağlayıcı adını göstermek için `ip-api.com` ve yalnızca sen başlatırsan hız testi için Cloudflare.
+- **Linux arayüzü** sadece `127.0.0.1` adresinden açılır; her istek kurulumda oluşturulan erişim anahtarıyla doğrulanır ve yabancı adreslerden gelen istekler reddedilir.
+- **Windows'ta** GoodbyeDPI dosyaları, yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
+- **İndirme doğrulaması:** PowerShell kurulum komutu, indirdiği dosyanın SHA-256 özetini sürüm sayfasındaki değerle karşılaştırır; tutmazsa dosyayı çalıştırmaz.
+
+> [!WARNING]
+> Bazı antivirüs programları, paketleri yakalayan **WinDivert** sürücüsünü "riskli araç" olarak işaretleyebilir. Bu, sürücünün çalışma biçiminden kaynaklanan bilinen bir durumdur; aynı sürücü GoodbyeDPI ve benzeri açık kaynak projelerde de kullanılır. Dosyanın özgünlüğünü `SHA256SUMS.txt` ile doğrulayabilirsin.
+
+<br />
+
+## ✦ Kaldırma
+
+**Windows:** Uygulamada üstteki **Başlangıçta sabit** yazısına tıklayıp sabitlemeyi kaldır, **Hızlandır → Geri al** ile ayarları eski haline getir, sonra `C:\Program Files\XR Net` klasörünü sil.
+
+**Linux:** Tek komut; servisi durdurur, ağ ayarlarını ilk değerlerine döndürür ve tüm dosyaları siler:
+
+```bash
+sh /opt/xrnet/uninstall.sh
+```
+
+<br />
+
+## ✦ Sık sorulan sorular
+
+<details>
+<summary><b>XR Net bir VPN mi? IP adresim değişiyor mu?</b></summary>
+<br />
+Hayır. Trafiğin hiçbir aracı sunucuya gitmez; doğrudan sitenin kendisine bağlanırsın. IP adresin değişmez ve VPN'lerdeki gibi hız kaybı yaşanmaz. XR Net yalnızca sağlayıcının filtresinin okuduğu ilk paketlerin şeklini değiştirir.
+</details>
+
+<details>
+<summary><b>Hangi siteler açılır?</b></summary>
+<br />
+DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. Varsayılan test siteleri <code>discord.com</code> ve <code>roblox.com</code>'dur; açılmasını istediğin diğer siteleri <b>Açılmayan siteler</b> kutusuna ekleyebilirsin. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
+</details>
+
+<details>
+<summary><b>Oyunlarda ya da indirmelerde yavaşlama olur mu?</b></summary>
+<br />
+Hayır. Yalnızca bağlantının ilk paketleri işlenir, sonrası olduğu gibi akar. Hızlandırma ayarları ise gecikmeyi düşürmeye ve hızlı hatlarda indirme hızını artırmaya yöneliktir.
+</details>
+
+<details>
+<summary><b>Hızlandırma ayarları bilgisayarıma zarar verir mi?</b></summary>
+<br />
+Hayır. Ayarların hepsi işletim sisteminin resmi olarak desteklediği ağ ayarlarıdır. Uygulanmadan önce her birinin eski değeri yedeklenir ve <b>Geri al</b> ile aynen geri yüklenir.
+</details>
+
+<details>
+<summary><b>Hiçbir profil çalışmazsa ne yapmalıyım?</b></summary>
+<br />
+<b>Günlük</b> ekranı hangi profilin neden başarısız olduğunu yazar. Linux'ta <code>xrnet selftest --live</code> tüm profilleri sırayla dener. Sonucu <a href="../../issues/new">hata kaydı</a> olarak paylaşırsan senin sağlayıcına uygun bir profil eklenebilir.
+</details>
+
+<details>
+<summary><b>Linux'ta her seferinde sudo yazmam gerekiyor mu?</b></summary>
+<br />
+Hayır. Yönetici şifresi yalnızca kurulum ve kaldırma sırasında bir kez sorulur. Kurulumdan sonra XR Net arka planda servis olarak çalışır; arayüzü ve <code>xrnet</code> komutunu normal kullanıcıyla kullanırsın.
+</details>
+
+<br />
+
+## ✦ Kaynaktan derleme
+
+<details>
+<summary><b>Windows</b></summary>
+
+<br />
+
+Ek bir araç gerekmez; Windows'la gelen C# derleyicisi kullanılır.
+
+```powershell
+git clone https://github.com/Xyronb1/XR-Net.git
+cd XR-Net
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+.\bin\XRNet.exe --selftest test.txt
+```
+
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
+
+<br />
+
+```bash
+git clone https://github.com/Xyronb1/XR-Net.git
+cd XR-Net/linux
+python3 -m xrnet selftest
+sudo sh install.sh
+```
+
+</details>
+
+<details>
+<summary><b>README görselleri</b></summary>
+
+<br />
+
+Anlatım görselleri `tools/readme-art` klasöründeki HTML dosyalarından üretilir (Chrome ve Pillow gerekir):
+
+```bash
+python tools/readme-art/render.py
+```
+
+</details>
+
+<br />
+
+## ✦ Teşekkür ve lisans
+
+XR Net'in Windows sürümü, paket işleme için [ValdikSS/GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) (Apache 2.0) ve [basil00/WinDivert](https://github.com/basil00/WinDivert) (LGPL 3.0 / GPL 2.0) projelerinin resmi derlemelerini kullanır; lisans metinleri [`vendor/gdpi/licenses`](vendor/gdpi/licenses) klasöründedir. Linux sürümündeki yöntemler bu projelerden esinlenerek sıfırdan yazılmıştır.
+
+XR Net'in kendi kodu [MIT lisansı](LICENSE) ile dağıtılır.
+
+> [!CAUTION]
+> XR Net, internet erişiminin teknik olarak nasıl kısıtlandığını ve aşıldığını gösteren genel amaçlı bir ağ aracıdır. Kullanımından doğan yasal sorumluluk kullanıcıya aittir; lütfen bulunduğun ülkenin mevzuatına uygun şekilde kullan.
+
+<div align="center">
+
+<br />
+
+<a href="#top">⬆ Başa dön</a>
+
+</div>

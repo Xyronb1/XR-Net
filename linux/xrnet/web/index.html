@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XR Net</title>
+<link rel="icon" href="/logo.png">
+<style>
+:root{--bg:#0e0f1a;--side:#090a12;--card:#181a2b;--cardhi:#21243a;--line:#2c3048;--text:#f0f2fa;--muted:#8a8fa8;
+--cyan:#1dd6e7;--purple:#8b5cf6;--green:#2ee59d;--red:#ff5c7a;--amber:#ffb547}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI","Inter","Noto Sans","Ubuntu","Cantarell","DejaVu Sans",sans-serif;
+-webkit-font-smoothing:antialiased;overflow:hidden;user-select:none}
+button,input,select,textarea{font:inherit;color:inherit}
+#app{display:flex;height:100vh;min-height:560px}
+/* yan menu */
+#side{width:106px;background:var(--side);display:flex;flex-direction:column;align-items:center;padding:18px 0 14px}
+#side img{width:52px;height:52px;border-radius:12px;margin-bottom:26px}
+.nav{width:86px;height:78px;border-radius:12px;border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;
+align-items:center;justify-content:center;gap:6px;font-size:12.5px;cursor:pointer;position:relative;margin-bottom:14px;transition:background .25s,color .25s}
+.nav svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.7;transition:stroke .25s}
+.nav:hover{background:#151729;color:#c9cce0}
+.nav.sel{background:var(--cardhi);color:var(--text)}
+.nav.sel svg{stroke:var(--cyan)}
+.nav::before{content:"";position:absolute;left:-10px;top:24px;bottom:24px;width:3px;border-radius:2px;background:var(--cyan);opacity:0;transform:scaleY(.3);transition:.3s}
+.nav.sel::before{opacity:1;transform:scaleY(1)}
+#ver{margin-top:auto;color:#4b5070;font-size:12px}
+/* ust */
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#top{height:62px;display:flex;align-items:center;padding:0 30px}
+#title{font-size:18px;font-weight:600}
+#title span{color:var(--text)}
+#pin{margin-left:auto;display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--muted);cursor:pointer;
+padding:7px 12px;border-radius:9px;transition:background .2s,color .2s}
+#pin:hover{background:var(--card);color:var(--text)}
+#pin.on{color:var(--green)}
+#pin svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8}
+.page{display:none;flex:1;padding:0 30px 22px;overflow:auto;animation:fade .35s ease}
+.page.show{display:flex;flex-direction:column}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* AC dugmesi */
+#gowrap{display:flex;justify-content:center;margin-top:4px}
+#go{width:290px;height:290px;border-radius:50%;border:0;background:transparent;position:relative;cursor:pointer;outline:none;
+transition:transform .18s cubic-bezier(.3,.7,.4,1.4)}
+#go:active{transform:scale(.965)}
+#go .glow{position:absolute;inset:-6px;border-radius:50%;background:radial-gradient(circle,rgba(29,214,231,.12) 55%,transparent 71%);transition:opacity .6s}
+#go .ring{position:absolute;inset:14px;border-radius:50%;padding:7px;
+background:conic-gradient(from 200deg,var(--cyan),var(--purple),var(--cyan));
+-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));transition:opacity .6s}
+#go .ringon{position:absolute;inset:14px;border-radius:50%;background:conic-gradient(from 200deg,#2ee59d,#1dd6a0,#2ee59d);
+-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));opacity:0;transition:opacity .6s}
+#go .spin{position:absolute;inset:14px;border-radius:50%;opacity:0;transition:opacity .4s;
+background:conic-gradient(from 0deg,transparent 0 55%,var(--cyan) 80%,var(--purple) 100%);
+-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));animation:spin 1.15s linear infinite}
+#go .face{position:absolute;inset:34px;border-radius:50%;background:radial-gradient(circle at 50% 35%,#1f2238,#141626);
+box-shadow:inset 0 0 0 1px #262a44;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:background .3s}
+#go:hover .face{background:radial-gradient(circle at 50% 35%,#252942,#171a2c)}
+#go .big{font-size:46px;font-weight:700;letter-spacing:1px;transition:color .5s}
+#go .small{color:var(--muted);font-size:13px;margin-top:6px;min-height:18px}
+#go.working .ring{opacity:.18}
+#go.working .spin{opacity:1}
+#go.on .ring{opacity:0}
+#go.on .ringon{opacity:1}
+#go.on .glow{background:radial-gradient(circle,rgba(46,229,157,.22) 55%,transparent 71%);animation:breathe 2.8s ease-in-out infinite}
+#go.on .big{color:var(--green)}
+#go.error .ring{background:conic-gradient(from 200deg,var(--red),var(--amber),var(--red))}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes breathe{0%,100%{opacity:.55;transform:scale(.985)}50%{opacity:1;transform:scale(1.02)}}
+#stat{text-align:center;margin-top:12px}
+#stat b{font-size:22px;font-weight:700;display:block;transition:color .4s}
+#stat small{color:var(--muted);font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:20px}
+.card{background:var(--card);border-radius:12px;padding:15px 20px;min-height:80px;transition:background .25s}
+.card:hover{background:#1c1f33}
+.card .h{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.4px}
+.card .h svg{width:16px;height:16px;stroke:var(--cyan);fill:none;stroke-width:1.8}
+.card .v{font-size:16px;font-weight:600;margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .3s}
+.row{display:flex;align-items:center;gap:14px;margin-top:18px}
+.row label.l{width:150px;color:#c9cce0;font-weight:600;font-size:14px}
+input[type=text],textarea,select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px;outline:none;transition:border .2s}
+input[type=text]:focus,textarea:focus,select:focus{border-color:var(--cyan)}
+select{appearance:none;-webkit-appearance:none;padding-right:30px;cursor:pointer;
+background-image:linear-gradient(45deg,transparent 50%,#8a8fa8 50%),linear-gradient(135deg,#8a8fa8 50%,transparent 50%);
+background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+select option{background:var(--card)}
+.btn{border:1px solid var(--line);background:transparent;border-radius:22px;padding:9px 20px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .2s,border .2s,transform .12s}
+.btn:hover{background:var(--card);border-color:#3b4064}
+.btn:active{transform:scale(.97)}
+.btn.pri{border:0;background:linear-gradient(90deg,var(--cyan),var(--purple));color:#0b0c16}
+.btn.pri:hover{filter:brightness(1.1)}
+.btn:disabled{opacity:.45;cursor:default}
+/* anahtar */
+.tg{position:relative;width:44px;height:24px;flex:none;cursor:pointer}
+.tg input{display:none}
+.tg i{position:absolute;inset:0;border-radius:12px;background:#2a2e48;transition:background .3s}
+.tg i::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;
+transition:transform .32s cubic-bezier(.3,.7,.4,1.3)}
+.tg input:checked+i{background:linear-gradient(90deg,var(--cyan),var(--purple))}
+.tg input:checked+i::after{transform:translateX(20px)}
+.tgrow{display:flex;align-items:center;gap:12px;margin-top:16px;color:#c9cce0}
+.foot{margin-left:auto;color:var(--muted);font-size:12.5px}
+/* hizlandir */
+#boost{flex-direction:row!important;gap:22px}
+#speed{width:360px;flex:none;background:var(--card);border-radius:14px;padding:18px;display:flex;flex-direction:column;align-items:center}
+#gauge{width:320px;height:250px}
+.nums{display:flex;width:100%;justify-content:space-around;margin:4px 0 14px}
+.nums div{text-align:center}
+.nums small{color:var(--muted);font-size:12px;display:block}
+.nums b{font-size:20px}
+.nums em{font-style:normal;color:var(--muted);font-size:12px}
+#tw{flex:1;display:flex;flex-direction:column;min-width:0}
+#twlist{flex:1;overflow:auto;padding-right:6px}
+.tw{display:flex;align-items:center;gap:14px;background:var(--card);border-radius:10px;padding:11px 14px;margin-bottom:8px;transition:background .2s}
+.tw:hover{background:#1c1f33}
+.tw .t{flex:1;min-width:0}
+.tw .t b{font-size:13.5px;display:block}
+.tw .t small{color:var(--muted);font-size:12px}
+.tw .badge{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:10px;flex:none}
+.badge.ok{color:var(--green);background:rgba(46,229,157,.1)}
+.badge.no{color:var(--muted);background:#22253a}
+.tw.unsup{opacity:.45}
+.btnrow{display:flex;gap:10px;margin-top:12px;align-items:center}
+/* gelismis */
+.pills{display:inline-flex;background:var(--card);border-radius:22px;padding:4px;gap:2px}
+.pill{border:0;background:transparent;border-radius:18px;padding:7px 18px;cursor:pointer;color:var(--muted);font-weight:600;transition:background .25s,color .25s}
+.pill.sel{background:linear-gradient(90deg,var(--cyan),var(--purple));color:#0b0c16}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;margin-top:6px}
+.sec{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.5px;margin-top:20px}
+#preview{background:var(--side);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:14px;color:#c9cce0;font-size:13px;min-height:46px}
+#adv .grow{flex:1}
+textarea{width:100%;height:70px;resize:none}
+#log{flex:1;background:var(--side);border-radius:12px;padding:14px;font:12.5px/1.6 "JetBrains Mono","DejaVu Sans Mono","Ubuntu Mono",monospace;
+overflow:auto;white-space:pre-wrap;color:#b9bdd4;user-select:text}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,30px);background:var(--cardhi);border:1px solid var(--line);
+border-radius:10px;padding:10px 18px;opacity:0;transition:.35s;pointer-events:none;max-width:80%}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast.err{border-color:var(--red)}
+#offline{position:fixed;inset:0;background:rgba(9,10,18,.92);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center}
+#offline.show{display:flex}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:#2a2e48;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="app">
+  <nav id="side">
+    <img src="/logo.png" alt="XR Net">
+    <button class="nav sel" data-p="access"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>Erişim</button>
+    <button class="nav" data-p="boost"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Hızlandır</button>
+    <button class="nav" data-p="adv"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Gelişmiş</button>
+    <button class="nav" data-p="logp"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></svg>Günlük</button>
+    <div id="ver">v1.0</div>
+  </nav>
+  <div id="main">
+    <div id="top">
+      <div id="title">XR Net · <span id="ptitle">Erişim</span></div>
+      <button id="pin" title=""><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 3v2H6v-2l4-3zM12 15v6"/></svg><span>Başlangıca sabitle</span></button>
+    </div>
+
+    <section class="page show" id="access">
+      <div id="gowrap"><button id="go"><div class="glow"></div><div class="ring"></div><div class="ringon"></div><div class="spin"></div>
+        <div class="face"><div class="big" id="gobig">AÇ</div><div class="small" id="gosmall">otomatik</div></div></button></div>
+      <div id="stat"><b id="st">Kapalı</b><small id="sub">Başlatmak için AÇ'a bas</small></div>
+      <div class="cards">
+        <div class="card"><div class="h"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>SAĞLAYICI</div><div class="v" id="isp">Henüz tespit edilmedi</div></div>
+        <div class="card"><div class="h"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>PROFİL</div><div class="v" id="prof">—</div></div>
+        <div class="card"><div class="h"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>TEST SİTELERİ</div><div class="v" id="sites">Test edilmedi</div></div>
+      </div>
+      <div class="row"><label class="l">Açılmayan siteler</label><input type="text" id="targets" class="grow" style="flex:1" placeholder="discord.com, roblox.com">
+        <button class="btn" id="savet">Kaydet</button></div>
+      <div class="tgrow"><label class="tg"><input type="checkbox" id="autostart"><i></i></label>Bilgisayar açılınca erişimi otomatik aç
+        <span class="foot">Uygulama açmaz, sadece 2-3 sn'lik bağlantı testi yapar.</span></div>
+    </section>
+
+    <section class="page" id="boost">
+      <div id="speed">
+        <canvas id="gauge" width="640" height="500"></canvas>
+        <div class="nums"><div><small>PING</small><b id="sping">—</b> <em>ms</em></div><div><small>İNDİRME</small><b id="sdown">—</b> <em>Mbps</em></div><div><small>YÜKLEME</small><b id="sup">—</b> <em>Mbps</em></div></div>
+        <button class="btn pri" id="speedbtn" style="width:200px">HIZ TESTİ</button>
+      </div>
+      <div id="tw">
+        <div class="sec" style="margin-top:0;margin-bottom:10px">LINUX AĞ AYARLARI</div>
+        <div id="twlist"></div>
+        <div class="btnrow"><button class="btn pri" id="twall">HEPSİNİ UYGULA</button><button class="btn" id="twsel">Seçilenleri uygula</button>
+          <button class="btn" id="twrev">Geri al</button><span class="foot" id="twinfo"></span></div>
+      </div>
+    </section>
+
+    <section class="page" id="adv">
+      <div style="display:flex;align-items:center;gap:16px"><div class="pills" id="modes">
+        <button class="pill" data-m="auto">Otomatik</button><button class="pill" data-m="profile">Profil seç</button><button class="pill" data-m="custom">Özel</button></div>
+        <span class="foot" id="modedesc" style="margin-left:0"></span></div>
+      <div id="profrow" class="row"><label class="l">Profil</label><select id="profsel" style="flex:1"></select></div>
+      <div id="custom">
+        <div class="sec">ÖZEL YÖNTEM (HTTPS)</div>
+        <div class="grid2">
+          <div class="row" style="margin-top:8px"><label class="l">Paketi parçala</label><select id="c_split" style="flex:1">
+            <option value="none">Parçalama</option><option value="1">1. bayttan</option><option value="2">2. bayttan</option>
+            <option value="sni">Site adının başından</option><option value="midsni">Site adının ortasından</option></select></div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_tlsrec"><i></i></label>TLS kaydını site adından böl</div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_disorder"><i></i></label>Parçaları ters sırada gönder</div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_fake"><i></i></label>Önce sahte paket, TTL <input type="text" id="c_ttl" style="width:54px;padding:5px 8px"></div>
+        </div>
+        <div class="sec">HTTP (80)</div>
+        <div class="grid2">
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_host_case"><i></i></label>Host → hoSt</div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_host_nospace"><i></i></label>Host'tan sonraki boşluğu sil</div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_host_mix"><i></i></label>Site adını karışık harfle yaz</div>
+          <div class="tgrow"><label class="tg"><input type="checkbox" id="c_http_split"><i></i></label>İsteği site adından böl</div>
+        </div>
+      </div>
+      <div id="preview"></div>
+      <div class="sec">DNS VE KAPSAM</div>
+      <div class="row" style="margin-top:10px"><label class="l">DNS</label><select id="dnssel" style="width:290px">
+        <option value="auto">Profile göre (önerilen)</option><option value="yandex">Hep Yandex DNS (77.88.8.8:1253)</option>
+        <option value="custom">Özel DNS sunucusu</option><option value="off">Kapalı (sağlayıcının DNS'i)</option></select>
+        <input type="text" id="dnscustom" placeholder="77.88.8.8:1253" style="width:190px"></div>
+      <div class="grid2">
+        <div class="tgrow"><label class="tg"><input type="checkbox" id="quic"><i></i></label>QUIC'i engelle (tarayıcı TCP'ye düşer)</div>
+        <div class="tgrow"><label class="tg"><input type="checkbox" id="listonly"><i></i></label>Sadece listedeki sitelere uygula (önerilen)</div>
+      </div>
+      <div class="sec">SİTE LİSTESİ</div>
+      <textarea id="sitelist" style="margin-top:8px"></textarea>
+      <div class="btnrow" style="margin-bottom:6px"><button class="btn" id="defaults">Varsayılan</button><span class="grow"></span>
+        <button class="btn pri" id="saveadv">KAYDET VE UYGULA</button></div>
+    </section>
+
+    <section class="page" id="logp"><div id="log"></div></section>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="offline"><b style="font-size:18px">XR Net servisine ulaşılamıyor</b><span style="color:var(--muted)">Uygulama menüsünden XR Net'i tekrar aç ya da terminalde: <code>xrnet</code></span></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const T={access:"Erişim",boost:"Hızlandır",adv:"Gelişmiş",logp:"Günlük"};
+let token=sessionStorage.getItem("xrt")||"";
+const m=location.hash.match(/t=([0-9a-f]+)/);
+if(m){token=m[1];sessionStorage.setItem("xrt",token);history.replaceState(null,"",location.pathname);}
+let S=null,logSeq=0,editing=false,advDirty=false,page="access";
+
+async function api(path,body){
+  const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"X-XRNet-Token":token,"Content-Type":"application/json"},
+    body:body===undefined?undefined:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+  return j;
+}
+function toast(msg,err){const t=$("#toast");t.textContent=msg;t.className="show"+(err?" err":"");clearTimeout(toast.h);toast.h=setTimeout(()=>t.className="",3200)}
+async function act(name,body,ok){try{const r=await api("/api/"+name,body||{});if(ok)toast(ok);poll(true);return r}catch(e){toast(e.message,true)}}
+
+// ---------- sayfalar
+document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("sel",x===b));
+  page=b.dataset.p;document.querySelectorAll(".page").forEach(p=>p.classList.toggle("show",p.id===page));
+  $("#ptitle").textContent=T[page];if(page==="logp")$("#log").scrollTop=1e9;
+});
+
+// ---------- erisim
+$("#go").onclick=()=>act("toggle");
+$("#savet").onclick=()=>act("config",{config:{targets:$("#targets").value}},"Test siteleri kaydedildi");
+$("#targets").onfocus=()=>editing=true;$("#targets").onblur=()=>setTimeout(()=>editing=false,300);
+$("#autostart").onchange=e=>act("config",{config:{autostart:e.target.checked},apply:false});
+$("#pin").onclick=()=>act("pin",{on:!(S&&S.pinned.on)},S&&S.pinned.on?"Başlangıçtan çıkarıldı":"Başlangıca sabitlendi");
+
+function renderAccess(e){
+  const go=$("#go");go.className=e.state;
+  $("#gobig").textContent=e.state==="on"?"AÇIK":e.state==="working"?"···":"AÇ";
+  $("#gosmall").textContent=e.state==="on"?"kapatmak için dokun":e.state==="working"?"bağlanıyor":e.state==="error"?"tekrar dene":(S.config.mode==="auto"?"otomatik":"elle ayar");
+  $("#st").textContent=e.status;$("#sub").textContent=e.sub;
+  $("#st").style.color=e.state==="on"?"var(--green)":e.state==="error"?"var(--red)":"";
+  $("#isp").textContent=e.isp&&e.isp.isp?e.isp.isp:"Henüz tespit edilmedi";
+  $("#prof").textContent=e.profile?e.profile.name:"—";$("#prof").title=e.profile?e.profile.method+" · DNS: "+e.profile.dns:"";
+  const r=e.results||[],ok=r.filter(x=>x.ok).length;
+  $("#sites").textContent=r.length?ok+"/"+r.length+" açılıyor":"Test edilmedi";
+  $("#sites").style.color=!r.length?"":ok===r.length?"var(--green)":ok?"var(--amber)":"var(--red)";
+  $("#sites").title=r.map(x=>(x.ok?"✓ ":"✗ ")+x.host+(x.ok?"":" ("+x.detail+")")).join("\n");
+  if(!editing)$("#targets").value=S.config.targets.join(", ");
+  $("#autostart").checked=!!S.config.autostart;
+  const p=$("#pin");p.classList.toggle("on",S.pinned.on);
+  p.querySelector("span").textContent=S.pinned.on?"Başlangıçta sabit":"Başlangıca sabitle";
+  p.title=S.pinned.on?"Bilgisayar açılınca arka planda başlar ("+S.pinned.kind+"). Kaldırmak için tıkla.":"Bilgisayar açılınca XR Net arka planda başlasın";
+}
+
+// ---------- hizlandir: gosterge
+const cv=$("#gauge"),cx=cv.getContext("2d");
+const MARKS=[0,5,10,25,50,100,250,500,1000];
+let gShown=0,gTarget=0,gColT=0,gColWant=0,last=performance.now();
+function frac(v){if(v<=0)return 0;for(let i=1;i<MARKS.length;i++)if(v<=MARKS[i])return(i-1+(v-MARKS[i-1])/(MARKS[i]-MARKS[i-1]))/(MARKS.length-1);return 1}
+function mix(a,b,t){return a.map((x,i)=>Math.round(x+(b[i]-x)*t))}
+function drawGauge(){
+  const W=640,H=500,c=cx,r=220,ox=W/2,oy=270,a0=Math.PI*0.75,a1=Math.PI*2.25;
+  c.clearRect(0,0,W,H);c.lineCap="round";
+  c.lineWidth=26;c.strokeStyle="#22253a";c.beginPath();c.arc(ox,oy,r,a0,a1);c.stroke();
+  const f=frac(gShown),ae=a0+(a1-a0)*f;
+  const c1=mix([29,214,231],[139,92,246],gColT),c2=mix([139,92,246],[46,229,157],gColT);
+  const g=c.createLinearGradient(ox-r,0,ox+r,0);g.addColorStop(0,`rgb(${c1})`);g.addColorStop(1,`rgb(${c2})`);
+  if(f>0.002){c.strokeStyle=g;c.beginPath();c.arc(ox,oy,r,a0,ae);c.stroke();
+    c.save();c.shadowColor=`rgba(${c2},.7)`;c.shadowBlur=24;c.beginPath();c.arc(ox,oy,r,ae-0.01,ae);c.stroke();c.restore();}
+  c.fillStyle="#5d627f";c.font="600 20px sans-serif";c.textAlign="center";c.textBaseline="middle";
+  MARKS.forEach((mk,i)=>{const a=a0+(a1-a0)*i/(MARKS.length-1);c.fillText(mk,ox+Math.cos(a)*(r-50),oy+Math.sin(a)*(r-50))});
+  c.fillStyle="#f0f2fa";c.font="700 76px sans-serif";c.fillText(gShown<10?gShown.toFixed(1):Math.round(gShown),ox,oy+6);
+  c.fillStyle="#8a8fa8";c.font="600 22px sans-serif";c.fillText("Mbps",ox,oy+64);
+}
+function frame(now){
+  const dt=Math.min(0.1,(now-last)/1000);last=now;
+  const k=1-Math.exp(-dt*7.5);gShown+=(gTarget-gShown)*k;if(Math.abs(gTarget-gShown)<0.01)gShown=gTarget;
+  gColT+=(gColWant-gColT)*(1-Math.exp(-dt*5));
+  if(page==="boost")drawGauge();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+$("#speedbtn").onclick=()=>act(S&&S.speed.running?"speed_stop":"speed_start");
+function renderSpeed(s){
+  gTarget=s.running?(s.phase==="ping"?0:s.live):(s.phase==="done"?0:gTarget*0);
+  gColWant=s.phase==="up"?1:0;
+  $("#sping").textContent=s.ping??"—";$("#sdown").textContent=s.down??(s.phase==="down"?s.live.toFixed(1):"—");
+  $("#sup").textContent=s.up??(s.phase==="up"?s.live.toFixed(1):"—");
+  $("#speedbtn").textContent=s.running?({ping:"PING ÖLÇÜLÜYOR",down:"İNDİRME",up:"YÜKLEME"}[s.phase]||"DURDUR")+" · DURDUR":"HIZ TESTİ";
+  if(s.phase==="error"&&!renderSpeed.shown){renderSpeed.shown=1;toast(s.error,true)}
+  if(s.phase!=="error")renderSpeed.shown=0;
+}
+// ---------- hizlandir: ayarlar
+let twBuilt=false;
+function renderTweaks(list){
+  const box=$("#twlist");
+  if(!twBuilt){box.innerHTML="";list.forEach(t=>{const d=document.createElement("div");d.className="tw";d.id="tw_"+t.id;
+    d.innerHTML=`<label class="tg"><input type="checkbox"><i></i></label><div class="t"><b></b><small></small></div><span class="badge"></span>`;
+    d.querySelector("b").textContent=t.title;d.querySelector("small").textContent=t.desc;
+    d.querySelector("input").checked=t.supported&&!t.applied;box.appendChild(d)});twBuilt=true;}
+  let on=0,sup=0;
+  list.forEach(t=>{const d=$("#tw_"+t.id);if(!d)return;d.classList.toggle("unsup",!t.supported);
+    const b=d.querySelector(".badge");b.className="badge "+(t.applied?"ok":"no");
+    b.textContent=!t.supported?"desteklenmiyor":t.applied?"uygulandı":"kapalı";d.querySelector("input").disabled=!t.supported;
+    if(t.supported)sup++;if(t.applied)on++;});
+  $("#twinfo").textContent=on+"/"+sup+" ayar uygulandı";
+}
+$("#twall").onclick=()=>act("tweaks_apply",{ids:S.tweaks.filter(t=>t.supported).map(t=>t.id)}).then(r=>r&&toast(r.done+" ayar uygulandı"+(r.skipped?", "+r.skipped+" atlandı":"")));
+$("#twsel").onclick=()=>{const ids=[...document.querySelectorAll(".tw")].filter(d=>d.querySelector("input").checked).map(d=>d.id.slice(3));
+  if(!ids.length)return toast("Önce ayar seç");act("tweaks_apply",{ids}).then(r=>r&&toast(r.done+" ayar uygulandı"))};
+$("#twrev").onclick=()=>act("tweaks_revert",{ids:null},"Tüm ayarlar ilk değerlerine döndü");
+
+// ---------- gelismis
+let adv={mode:"auto"};
+const MODED={auto:"Profiller sırayla denenir, çalışan hatırlanır.",profile:"Seçtiğin profil denemesiz uygulanır.",custom:"Yöntemi kendin kurarsın."};
+document.querySelectorAll(".pill").forEach(b=>b.onclick=()=>{adv.mode=b.dataset.m;advDirty=true;renderAdvMode()});
+function renderAdvMode(){
+  document.querySelectorAll(".pill").forEach(b=>b.classList.toggle("sel",b.dataset.m===adv.mode));
+  $("#modedesc").textContent=MODED[adv.mode];$("#profrow").style.display=adv.mode==="profile"?"":"none";
+  $("#custom").style.display=adv.mode==="custom"?"":"none";$("#dnscustom").style.display=$("#dnssel").value==="custom"?"":"none";
+  updatePreview();
+}
+const CK=["tlsrec","disorder","fake","host_case","host_nospace","host_mix","http_split"];
+function customFromForm(){const c={split:$("#c_split").value,fake_ttl:parseInt($("#c_ttl").value)||5};CK.forEach(k=>c[k]=$("#c_"+k).checked);return c}
+function describe(m){
+  const p=[];if(m.tlsrec)p.push("TLS kaydını site adından böl");
+  if(m.split&&m.split!=="none")p.push("paketi "+{"1":"1. bayttan","2":"2. bayttan",sni:"site adının başından",midsni:"site adının ortasından"}[m.split]+" parçala");
+  if(m.fake)p.push("önce TTL "+m.fake_ttl+" sahte paket");else if(m.disorder)p.push("parçaları ters sırada yolla");
+  const h=[];if(m.host_case)h.push("hoSt");if(m.host_nospace)h.push("boşluksuz Host");if(m.host_mix)h.push("karışık harf");if(m.http_split)h.push("Host'tan böl");
+  if(h.length)p.push("HTTP: "+h.join(", "));return p.length?p.join(" · "):"paketlere dokunma";
+}
+function updatePreview(){
+  if(!S)return;let t;
+  if(adv.mode==="auto")t="Sırayla: "+S.profiles.filter((p,i)=>i<9).map(p=>p.name).join(" → ");
+  else if(adv.mode==="profile"){const p=S.profiles.find(x=>x.id===$("#profsel").value);t=p?p.name+": "+describeProfile(p):""}
+  else t=describe(customFromForm());
+  const dns={auto:"profile göre",yandex:"Yandex 77.88.8.8:1253",custom:$("#dnscustom").value||"?",off:"sağlayıcının"}[$("#dnssel").value];
+  $("#preview").textContent=t+"\nDNS: "+dns+" · "+($("#listonly").checked?"sadece listedeki siteler":"tüm siteler")+($("#quic").checked?" · QUIC engelli":"")
+    +(adv.mode==="custom"&&$("#c_fake").checked&&!S.fake_supported?"\n(sahte paket bu sistemde desteklenmiyor, ters sıra kullanılır)":"");
+  $("#preview").style.whiteSpace="pre-line";
+}
+function describeProfile(p){return p.desc.replace(/; /g," · ")+(p.dns?" · Yandex DNS":"")}
+document.querySelectorAll("#adv input,#adv select,#adv textarea").forEach(el=>{el.addEventListener("input",()=>{advDirty=true;renderAdvMode()});el.addEventListener("change",()=>{advDirty=true;renderAdvMode()})});
+function loadAdv(){
+  const c=S.config;adv.mode=c.mode;
+  const sel=$("#profsel");if(!sel.options.length)S.profiles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.name;sel.appendChild(o)});
+  sel.value=c.profile;$("#c_split").value=c.custom.split;$("#c_ttl").value=c.custom.fake_ttl;CK.forEach(k=>$("#c_"+k).checked=!!c.custom[k]);
+  $("#dnssel").value=c.dns;$("#dnscustom").value=c.dns_custom;$("#quic").checked=c.quic_block;$("#listonly").checked=c.list_only;
+  $("#sitelist").value=c.sites.join("\n");advDirty=false;renderAdvMode();
+}
+$("#saveadv").onclick=async()=>{const cfg={mode:adv.mode,profile:$("#profsel").value,custom:customFromForm(),dns:$("#dnssel").value,
+  dns_custom:$("#dnscustom").value,quic_block:$("#quic").checked,list_only:$("#listonly").checked,sites:$("#sitelist").value};
+  const r=await act("config",{config:cfg},"Kaydedildi"+(S.engine.state==="on"?", yeniden bağlanıyor":""));if(r)advDirty=false};
+$("#defaults").onclick=async()=>{await act("defaults",{},"Varsayılan ayarlar yüklendi");advDirty=false;setTimeout(loadAdv,300)};
+
+// ---------- gunluk
+function renderLog(lines){if(!lines.length)return;const el=$("#log"),atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;
+  el.textContent+=lines.map(l=>l.line).join("\n")+"\n";logSeq=lines[lines.length-1].seq;
+  if(el.textContent.length>120000)el.textContent=el.textContent.slice(-90000);if(atEnd)el.scrollTop=1e9}
+
+// ---------- yoklama
+let fails=0,timer=null;
+async function poll(now){
+  clearTimeout(timer);
+  try{S=await api("/api/state?log="+logSeq);fails=0;$("#offline").classList.remove("show");
+    renderAccess(S.engine);renderSpeed(S.speed);renderTweaks(S.tweaks);renderLog(S.log);
+    $("#ver").textContent="v"+S.version;if(!advDirty&&!adv.loaded){adv.loaded=1;loadAdv()}else if(!advDirty)loadAdvSoft();
+  }catch(e){if(++fails>3)$("#offline").classList.add("show")}
+  const busy=S&&(S.speed.running||S.engine.state==="working");
+  timer=setTimeout(poll,document.hidden?3000:busy?200:700);
+}
+function loadAdvSoft(){if(S.config.mode!==adv.mode&&document.activeElement.tagName!=="INPUT")loadAdv()}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
+if(!token)$("#offline").classList.add("show");
+poll();
+</script>
+</body>
+</html>

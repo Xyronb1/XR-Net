@@ -35,6 +35,8 @@ namespace XRNet
             if (benchFile != null) return AnimBench.Run(benchFile);
             string tweakTestFile = ArgValue(args, "--tweaktest");
             if (tweakTestFile != null) return TweakTest.Run(tweakTestFile);
+            string watchTestFile = ArgValue(args, "--watchtest");
+            if (watchTestFile != null) return WatchTest.Run(watchTestFile);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -123,6 +125,99 @@ namespace XRNet
             Log.Info("Beklenmeyen hata: {0}", ex);
             MessageBox.Show("Beklenmeyen bir hata oldu:\n" + (ex != null ? ex.Message : "?") + "\n\nAyrıntı: " + AppPaths.LogFile,
                 "XR Net", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>
+    /// Bekçi testi: gerçek sürücü yerine ping çalıştırıp ağ durumlarını taklit eder (yönetici gerekmez).
+    /// Senaryolar: internet geç gelir, kesilip geri gelir, DNS takılır, siteler kapanır, goodbyedpi sürekli çöker, kapat.
+    /// </summary>
+    internal static class WatchTest
+    {
+        public static int Run(string outFile)
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Action<bool, string> check = (ok, msg) =>
+            {
+                sb.AppendLine(string.Format("{0} [{1,5:0.0}s] {2}", ok ? "PASS" : "FAIL", clock.Elapsed.TotalSeconds, msg));
+                if (!ok) fails++;
+            };
+            Func<Func<bool>, int, bool> waitFor = (cond, ms) =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < ms) { if (cond()) return true; Thread.Sleep(100); }
+                return cond();
+            };
+
+            AppPaths.LogOverride = outFile + ".log";
+            try { File.Delete(AppPaths.LogOverride); } catch { }
+            DpiEngine.WatchOkMs = 1200;
+            DpiEngine.WatchRetryMs = 400;
+            DpiEngine.ErrorRetryFast = TimeSpan.FromSeconds(1);
+            DpiEngine.ErrorRetrySlow = TimeSpan.FromSeconds(3);
+            EngineSim.On = true;
+
+            using (var e = new DpiEngine())
+            {
+                Func<string> st = () => e.State + " | " + e.StatusText + " | " + e.SubText;
+
+                // 1) Açılışta internet yok: hata verip durmamalı, beklemeli; gelince kendiliğinden açılmalı
+                EngineSim.Mode = EngineSim.NoNet;
+                e.Start(true);
+                Thread.Sleep(2500);
+                check(e.State == DpiState.Working && e.SubText.StartsWith("İnternet bekleniyor"), "İnternet yokken bekliyor -> " + st());
+                EngineSim.Mode = EngineSim.Ok;
+                check(waitFor(() => e.State == DpiState.On && e.StatusText == "Erişim açık", 15000), "İnternet gelince kendiliğinden açıldı -> " + st());
+
+                // 2) Her şey yolundayken bekçi hiçbir şeye dokunmamalı
+                int starts = EngineSim.Starts;
+                Thread.Sleep(4000);
+                check(EngineSim.Starts == starts && e.State == DpiState.On, "Sağlıklıyken yeniden başlatma yok (" + (EngineSim.Starts - starts) + ") -> " + st());
+
+                // 3) İnternet kesilip geri gelir
+                EngineSim.Mode = EngineSim.NoNet;
+                check(waitFor(() => e.StatusText == "İnternet kesildi", 6000), "Kesinti fark edildi -> " + st());
+                EngineSim.Mode = EngineSim.Ok;
+                check(waitFor(() => e.StatusText == "Erişim açık" && e.SubText.Contains("toparlandı"), 8000), "İnternet gelince toparlandı -> " + st());
+
+                // 4) DNS takılır: goodbyedpi yeniden başlatılıp yedek Yandex sunucusuna geçmeli
+                bool hasDns = EngineSim.LastArgs.Contains("--dns-addr 77.88.8.8 ");
+                sb.AppendLine("INFO Profil komutu: " + EngineSim.LastArgs);
+                EngineSim.Mode = EngineSim.DnsBroken;
+                if (hasDns)
+                {
+                    check(waitFor(() => EngineSim.LastArgs.Contains("--dns-addr 77.88.8.1 "), 10000), "DNS takılınca yedek sunucuya geçti -> " + EngineSim.LastArgs);
+                    check(waitFor(() => e.StatusText == "Erişim açık" && e.SubText.Contains("toparlandı"), 8000), "DNS sonrası toparlandı -> " + st());
+                }
+                else sb.AppendLine("INFO Profilde DNS yönlendirmesi yok, DNS senaryosu atlandı");
+                EngineSim.Mode = EngineSim.Ok;
+                waitFor(() => e.State == DpiState.On && e.StatusText == "Erişim açık", 15000);
+
+                // 5) Siteler hiçbir ayarla açılmaz: yeniden başlat -> baştan tara -> hata; sonra kendiliğinden tekrar dener
+                EngineSim.Mode = EngineSim.SitesBlocked;
+                check(waitFor(() => e.State == DpiState.Error, 30000), "Siteler kapanınca önce onarım, sonra tarama denendi -> " + st());
+                EngineSim.Mode = EngineSim.Ok;
+                check(waitFor(() => e.State == DpiState.On && e.StatusText == "Erişim açık", 20000), "Hatada takılı kalmadı, kendiliğinden yeniden bağlandı -> " + st());
+
+                // 6) goodbyedpi sürekli çöker: sonsuz döngü yerine durup sonra tekrar denemeli
+                EngineSim.Mode = EngineSim.Crash;
+                e.SimKill();
+                check(waitFor(() => e.State == DpiState.Error && e.StatusText == "GoodbyeDPI durdu", 30000), "Sürekli çökme sınırlandı -> " + st());
+                EngineSim.Mode = EngineSim.Ok;
+                check(waitFor(() => e.State == DpiState.On, 20000), "Çökme sonrası kendiliğinden yeniden açıldı -> " + st());
+
+                // 7) Kapat: bekçi bir daha açmamalı, süreç kalmamalı
+                e.Stop();
+                starts = EngineSim.Starts;
+                Thread.Sleep(4000);
+                check(e.State == DpiState.Off && EngineSim.Starts == starts, "Kapatınca kapalı kaldı -> " + st());
+            }
+            EngineSim.On = false;
+            sb.AppendLine(fails == 0 ? "SONUÇ: TÜMÜ GEÇTİ" : "SONUÇ: " + fails + " HATA");
+            File.WriteAllText(outFile, sb.ToString(), new UTF8Encoding(false));
+            return fails == 0 ? 0 : 1;
         }
     }
 
@@ -218,6 +313,9 @@ namespace XRNet
             foreach (var r in DpiEngine.ProbeAll(DpiEngine.ParseHosts(DpiEngine.DefaultTargets), 2500))
                 sb.AppendLine("INFO Şu anki test " + r.Host + " -> " + (r.Ok ? "açılıyor " : "AÇILMIYOR ") + r.Detail);
             check(sw.ElapsedMilliseconds < 3500, "Paralel site testi " + sw.ElapsedMilliseconds + " ms");
+            sw.Restart();
+            bool raw = DpiEngine.RawNetUp();
+            check(raw && sw.ElapsedMilliseconds < 3500, "DNS'siz hat kontrolü -> " + raw + " (" + sw.ElapsedMilliseconds + " ms)");
 
             // Hızlandırma durum okuma
             TweakManager.Refresh();

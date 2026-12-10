@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
@@ -13,6 +14,7 @@ using System.ServiceProcess;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Microsoft.Win32;
 
 namespace XRNet
 {
@@ -68,6 +70,32 @@ namespace XRNet
     /// GoodbyeDPI'ı yönetir. Hızlı yol: son çalışan profili hemen açar ve 2-3 sn'lik TLS testiyle doğrular.
     /// Test geçmezse diğer profilleri sırayla dener ve siteleri açan ilkini sağlayıcıya göre hatırlar.
     /// </summary>
+    /// <summary>Bekçi testi (--watchtest): ağ durumunu taklit eder, goodbyedpi yerine ping çalıştırır.</summary>
+    internal static class EngineSim
+    {
+        public const int Ok = 0, SitesBlocked = 1, NoNet = 2, DnsBroken = 3, Crash = 4;
+        public static volatile bool On;
+        public static volatile int Mode;
+        public static volatile string LastArgs = "";
+        public static int Starts;
+
+        public static ProbeResult Probe(string host)
+        {
+            bool control = host == DpiEngine.ControlHost;
+            string detail;
+            switch (Mode)
+            {
+                case NoNet: detail = "DNS HostNotFound"; break;
+                // DNS bozuk: yedek Yandex sunucusuna (77.88.8.1) geçilince düzelir
+                case DnsBroken: detail = LastArgs.Contains("--dns-addr 77.88.8.1 ") ? null : "DNS zaman aşımı"; break;
+                case SitesBlocked: detail = control ? null : "TLS kesildi"; break;
+                default: detail = null; break;
+            }
+            Thread.Sleep(20);
+            return new ProbeResult { Host = host, Ok = detail == null, Detail = detail ?? "ok" };
+        }
+    }
+
     internal sealed class DpiEngine : IDisposable
     {
         public const string ControlHost = "www.google.com";
@@ -367,6 +395,7 @@ namespace XRNet
 
         private static ProbeResult ProbeCore(string host, int timeoutMs, ProbeState st)
         {
+            if (EngineSim.On) { st.Abort(); return EngineSim.Probe(host); }
             var r = new ProbeResult { Host = host };
             try
             {
@@ -436,19 +465,27 @@ namespace XRNet
         private CancellationToken procToken;
 
         /// <summary>Kayıtlı moda göre erişimi açar. waitForNetwork: açılışta internet gelene kadar bekle.</summary>
-        public void Start(bool waitForNetwork)
+        public void Start(bool waitForNetwork) { Start(waitForNetwork, false); }
+
+        /// <summary>onlyIfWanted: bekçinin çağrısı; kullanıcı bu arada Kapat'a bastıysa hiçbir şey yapmaz.</summary>
+        private void Start(bool waitForNetwork, bool onlyIfWanted)
         {
             Task previous;
             CancellationToken token;
             lock (sync)
             {
-                if (State == DpiState.Working) return;
+                if (State == DpiState.Working || disposed) return;
+                if (onlyIfWanted && !wantOn) return;
+                if (!onlyIfWanted) lock (crashTimes) crashTimes.Clear();
+                wantOn = true;
                 cts = new CancellationTokenSource();
                 token = cts.Token;
                 previous = runTask;
                 State = DpiState.Working;
             }
             acceptedProfileId = null;
+            HookWatch();
+            ScheduleWatch(WatchOkMs);
             Set(DpiState.Working, "Bağlanıyor", "Hazırlanıyor");
             var task = Task.Run(() =>
             {
@@ -476,6 +513,8 @@ namespace XRNet
 
         public void Stop()
         {
+            lock (sync) wantOn = false;
+            ScheduleWatch(Timeout.Infinite);
             Cancel();
             StopProcess();
             acceptedProfileId = null;
@@ -508,12 +547,15 @@ namespace XRNet
         private void Run(CancellationToken token, bool waitForNetwork)
         {
             var clock = Stopwatch.StartNew();
-            KillOrphans();
-            WarnConflicts();
-            ExtractBinaries(AppPaths.BinDir);
             var opt = DpiOptions.Load();
-            try { opt.WriteBlacklistFile(AppPaths.BinDir); }
-            catch (Exception ex) { Log.Info("Site listesi yazılamadı: {0}", ex.Message); }
+            if (!EngineSim.On)
+            {
+                KillOrphans();
+                WarnConflicts();
+                ExtractBinaries(AppPaths.BinDir);
+                try { opt.WriteBlacklistFile(AppPaths.BinDir); }
+                catch (Exception ex) { Log.Info("Site listesi yazılamadı: {0}", ex.Message); }
+            }
 
             if (waitForNetwork && !WaitForNetwork(token)) return;
             BeginIspLookup();
@@ -533,6 +575,8 @@ namespace XRNet
                 runs = new List<DpiRun> { new DpiRun(p, opt.Compose(p)) };
             }
             else runs = BuildRuns(opt);
+            // Bekçi bu oturumda yedek Yandex DNS'e geçtiyse taramada da onu kullan
+            if (altDns) runs = runs.Select(r => new DpiRun(r.Profile, r.Args.Replace(DnsMain, DnsAlt))).ToList();
 
             // 1) Hızlı yol: ilk adayı hemen aç, erişim hemen gelsin; testi arkasından yap.
             var first = runs[0];
@@ -592,20 +636,27 @@ namespace XRNet
                 Finish(token, DpiState.Error, "Çözüm bulunamadı", "Test siteleri hiçbir profille açılmadı. Adresleri kontrol et ya da Gelişmiş'ten başka ayar dene.");
         }
 
+        /// <summary>İnternet gelene kadar bekler (süre sınırı yok: Wi-Fi geç bağlansa da kendiliğinden açılır).
+        /// Ağ değişince hemen tekrar bakar. DNS bozuk ama hat çalışıyorsa ~15 sn sonra devam eder
+        /// (goodbyedpi'ın Yandex DNS yönlendirmesi bunu zaten düzeltir).</summary>
         private bool WaitForNetwork(CancellationToken token)
         {
             Progress(token, "İnternet bekleniyor");
-            DateTime deadline = DateTime.UtcNow.AddSeconds(120);
+            var sw = Stopwatch.StartNew();
+            bool told = false;
+            int rawOnly = 0;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 if (Probe(ControlHost, 3000).Ok) return true;
-                if (DateTime.UtcNow >= deadline)
+                if (RawNetUp()) { if (++rawOnly >= 3) { Log.Info("  Hat var ama DNS cevap vermiyor, yine de açılıyor"); return true; } }
+                else rawOnly = 0;
+                if (!told && sw.Elapsed.TotalSeconds > 60)
                 {
-                    Finish(token, DpiState.Error, "İnternet yok", "Önce internet bağlantını kontrol et");
-                    return false;
+                    told = true;
+                    Progress(token, "İnternet bekleniyor · gelince otomatik açılacak");
                 }
-                token.WaitHandle.WaitOne(3000);
+                WaitHandle.WaitAny(new[] { token.WaitHandle, netEvent }, 3000);
             }
         }
 
@@ -650,6 +701,10 @@ namespace XRNet
                 acceptedProfileId = run.Profile.Id;
             }
             LastProbe = targetRes;
+            watchHosts = res.Select(r => r.Host).ToList();
+            watchOk = ok;
+            failStreak = 0;
+            netDown = false;
             string text = ok == targetRes.Count ? "Erişim açık" : !res[0].Ok ? "İnternet yanıt vermiyor" : ok == 0 ? "Açık, siteler açılmadı" : "Kısmen açık";
             Finish(token, DpiState.On, text, string.Format("{0}/{1} test sitesi açık · {2:0.0} sn'de bağlandı",
                 ok, targetRes.Count, clock.Elapsed.TotalSeconds));
@@ -662,7 +717,16 @@ namespace XRNet
             StopProcess(token);
             token.ThrowIfCancellationRequested();
             string exe = Path.Combine(AppPaths.BinDir, "goodbyedpi.exe");
-            var psi = new ProcessStartInfo(exe, run.Args)
+            string procArgs = run.Args;
+            if (EngineSim.On)
+            {
+                // Test: goodbyedpi yerine zararsız ping; "çöküyor" modunda ~2 sn sonra kendiliğinden kapanır
+                EngineSim.LastArgs = run.Args;
+                Interlocked.Increment(ref EngineSim.Starts);
+                exe = Proc.System32("ping.exe");
+                procArgs = EngineSim.Mode == EngineSim.Crash ? "-n 3 127.0.0.1" : "-n 900 127.0.0.1";
+            }
+            var psi = new ProcessStartInfo(exe, procArgs)
             {
                 WorkingDirectory = AppPaths.BinDir,
                 UseShellExecute = false,
@@ -730,13 +794,38 @@ namespace XRNet
             }
             try { dead.Dispose(); } catch { }
             if (State != DpiState.On || run == null || token.IsCancellationRequested) return;
+
+            // Sürekli çöküyorsa (antivirüs vb.) sonsuz döngüye girme: 2 dakikada 5'ten fazlaysa dur, bekçi sonra yeniden dener.
+            bool tooMany;
+            lock (crashTimes)
+            {
+                var now = DateTime.UtcNow;
+                crashTimes.Enqueue(now);
+                while (crashTimes.Count > 0 && now - crashTimes.Peek() > TimeSpan.FromMinutes(2)) crashTimes.Dequeue();
+                tooMany = crashTimes.Count > 5;
+            }
+            if (tooMany)
+            {
+                Log.Info("goodbyedpi 2 dakikada 5 kez kapandı, yeniden başlatma bekletiliyor");
+                SetErrorIfCurrent(token, "GoodbyeDPI durdu", "Sürekli kapanıyor (antivirüs engelliyor olabilir). Birkaç dakika sonra tekrar denenecek.");
+                return;
+            }
             Log.Info("goodbyedpi beklenmedik şekilde kapandı, yeniden başlatılıyor");
             try
             {
                 string err;
-                if (!StartProcess(run, token, out err)) Set(DpiState.Error, "GoodbyeDPI durdu", err);
+                if (!StartProcess(run, token, out err)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
             }
             catch (OperationCanceledException) { }
+        }
+
+        private void SetErrorIfCurrent(CancellationToken token, string text, string sub)
+        {
+            lock (sync)
+            {
+                if (token.IsCancellationRequested || State == DpiState.Off) return;
+                Set(DpiState.Error, text, sub);
+            }
         }
 
         /// <summary>Çalışan goodbyedpi sürecini kapatır. token verilirse sadece o çalıştırmanın sürecini kapatır.</summary>
@@ -790,6 +879,242 @@ namespace XRNet
             }
         }
 
+        // ---------- Bekçi: açıkken bağlantıyı izler, kopunca kendini toparlar ----------
+        //
+        //  * 30 sn'de bir (ağ değişince / uykudan dönünce birkaç sn içinde) kontrol sitesi + hedefler denenir.
+        //    Her şey yolundaysa hiçbir şey yapılmaz, günlüğe de yazılmaz.
+        //  * İnternet tamamen gittiyse (IP'ye bile bağlanılamıyorsa) sadece beklenir.
+        //  * İnternet var ama siteler/DNS takıldıysa: 5 sn sonra bir daha bakılır (anlık takılma olabilir);
+        //    yine kötüyse goodbyedpi yeniden başlatılır (DNS hatasıysa yedek Yandex sunucusuna geçilir);
+        //    o da yetmezse baştan en uygun profil aranır.
+        //  * Hata durumunda takılı kalınmaz: hat gelince kendiliğinden yeniden denenir.
+
+        internal static int WatchOkMs = 30000, WatchRetryMs = 5000;
+        internal static TimeSpan ErrorRetrySlow = TimeSpan.FromMinutes(5), ErrorRetryFast = TimeSpan.FromSeconds(15);
+        private const int WatchProbeMs = 4000;
+        private const string DnsMain = "--dns-addr 77.88.8.8 ", DnsAlt = "--dns-addr 77.88.8.1 ";
+        private static readonly IPEndPoint[] RawTargets =
+        {
+            new IPEndPoint(IPAddress.Parse("1.1.1.1"), 443),
+            new IPEndPoint(IPAddress.Parse("8.8.8.8"), 443),
+            new IPEndPoint(IPAddress.Parse("77.88.8.8"), 443),
+        };
+
+        private readonly AutoResetEvent netEvent = new AutoResetEvent(false);
+        private readonly Queue<DateTime> crashTimes = new Queue<DateTime>();
+        private Timer watchTimer;
+        private bool watchHooked, disposed;
+        private int watchBusy;
+        private volatile bool wantOn;
+        private volatile bool altDns;
+        private volatile bool quickCheck;
+        private int failStreak;
+        private bool netDown;
+        private DateTime lastAutoStart = DateTime.MinValue;
+        private List<string> watchHosts;
+        private int watchOk;
+
+        /// <summary>DNS kullanmadan, doğrudan IP'ye TCP ile hat var mı bakar (3 sn).</summary>
+        public static bool RawNetUp()
+        {
+            if (EngineSim.On) return EngineSim.Mode != EngineSim.NoNet;
+            var clients = RawTargets.Select(ep => new TcpClient(AddressFamily.InterNetwork)).ToArray();
+            try
+            {
+                var tasks = RawTargets.Select((ep, i) => clients[i].ConnectAsync(ep.Address, ep.Port)).ToList();
+                var sw = Stopwatch.StartNew();
+                while (tasks.Count > 0)
+                {
+                    int left = 3000 - (int)sw.ElapsedMilliseconds;
+                    if (left <= 0) return false;
+                    int i = Task.WaitAny(tasks.ToArray(), left);
+                    if (i < 0) return false;
+                    if (tasks[i].Status == TaskStatus.RanToCompletion) return true;
+                    tasks.RemoveAt(i);
+                }
+                return false;
+            }
+            catch (Exception) { return false; }
+            finally
+            {
+                foreach (var c in clients) { try { c.Close(); } catch { } }
+            }
+        }
+
+        private void HookWatch()
+        {
+            lock (sync)
+            {
+                if (disposed) return;
+                if (watchTimer == null) watchTimer = new Timer(_ => WatchTick(), null, Timeout.Infinite, Timeout.Infinite);
+                if (watchHooked) return;
+                watchHooked = true;
+            }
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnNetChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnNetAvailability;
+                SystemEvents.PowerModeChanged += OnPowerMode;
+            }
+            catch (Exception ex) { Log.Info("Ağ olayları dinlenemedi: {0}", ex.Message); }
+        }
+
+        private void ScheduleWatch(int ms)
+        {
+            lock (sync)
+            {
+                if (watchTimer == null || disposed) return;
+                try { watchTimer.Change(ms, Timeout.Infinite); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        private void OnNetChanged(object sender, EventArgs e)
+        {
+            netEvent.Set();
+            quickCheck = true;
+            if (wantOn) ScheduleWatch(4000);
+        }
+
+        private void OnNetAvailability(object sender, NetworkAvailabilityEventArgs e) { OnNetChanged(sender, e); }
+
+        private void OnPowerMode(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != PowerModes.Resume) return;
+            Log.Info("Uykudan dönüldü, bağlantı kontrol edilecek");
+            netEvent.Set();
+            quickCheck = true;
+            if (wantOn) ScheduleWatch(5000);
+        }
+
+        private void WatchTick()
+        {
+            if (Interlocked.Exchange(ref watchBusy, 1) == 1) return;
+            quickCheck = false;
+            int next = WatchOkMs;
+            try { next = WatchOnce(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log.Info("Bekçi hatası: {0}", ex.Message); }
+            finally
+            {
+                Interlocked.Exchange(ref watchBusy, 0);
+                // Kontrol sürerken ağ değiştiyse bir sonraki kontrolü erkene al
+                if (quickCheck) next = Math.Min(next, 4000);
+                if (wantOn) ScheduleWatch(next);
+            }
+        }
+
+        private void WatchStatus(CancellationToken token, string text, string sub)
+        {
+            lock (sync)
+            {
+                if (token.IsCancellationRequested || State != DpiState.On) return;
+                Set(DpiState.On, text, sub);
+            }
+        }
+
+        /// <summary>Bir kontrol turu; dönen değer bir sonraki kontrole kadar beklenecek ms.</summary>
+        private int WatchOnce()
+        {
+            if (!wantOn) return WatchOkMs;
+            Task rt;
+            DpiState st;
+            CancellationToken token;
+            DpiRun run;
+            List<string> hosts;
+            lock (sync) { rt = runTask; st = State; token = procToken; run = active; hosts = watchHosts; }
+            if (rt != null && !rt.IsCompleted) return WatchOkMs; // bağlanma/tarama sürüyor
+
+            if (st == DpiState.Error)
+            {
+                if (!RawNetUp()) return WatchRetryMs * 2;
+                // "İnternet yok" ise hat gelir gelmez; diğer hatalarda (çözüm yok, sürücü) seyrek dene.
+                TimeSpan wait = StatusText == "İnternet yok" ? ErrorRetryFast : ErrorRetrySlow;
+                if (DateTime.UtcNow - lastAutoStart < wait) return WatchOkMs;
+                lastAutoStart = DateTime.UtcNow;
+                if (!wantOn) return WatchOkMs;
+                Log.Info("Bekçi: hata durumundan tekrar bağlanılıyor");
+                Start(false, true);
+                return WatchOkMs;
+            }
+            if (st != DpiState.On || run == null || hosts == null || token.IsCancellationRequested) return WatchOkMs;
+
+            var res = ProbeAll(hosts, WatchProbeMs);
+            token.ThrowIfCancellationRequested();
+            int ok = res.Skip(1).Count(r => r.Ok);
+            if (res[0].Ok && ok >= watchOk)
+            {
+                if (failStreak > 0 || netDown)
+                {
+                    Log.Info("Bekçi: bağlantı normale döndü");
+                    LastProbe = res.Skip(1).ToList();
+                    WatchStatus(token, ok == res.Count - 1 ? "Erişim açık" : "Kısmen açık",
+                        string.Format("{0}/{1} test sitesi açık · bağlantı toparlandı", ok, res.Count - 1));
+                }
+                failStreak = 0;
+                netDown = false;
+                return WatchOkMs;
+            }
+
+            string why = string.Join(", ", res.Where(r => !r.Ok).Select(r => r.Host + ":" + r.Detail));
+            if (!res[0].Ok && !RawNetUp())
+            {
+                if (!netDown)
+                {
+                    netDown = true;
+                    Log.Info("Bekçi: internet kesildi ({0}), geri gelmesi bekleniyor", why);
+                    WatchStatus(token, "İnternet kesildi", "Geri gelince otomatik toparlanacak…");
+                }
+                return WatchRetryMs;
+            }
+
+            // Hat var: sorun DNS'te ya da DPI aşmada.
+            if (netDown) { netDown = false; failStreak = 1; } // kesinti sonrası beklemeden onarıma geç
+            failStreak++;
+            Log.Info("Bekçi: sorun {0}/3: {1}", failStreak, why);
+            if (failStreak == 1) return WatchRetryMs; // anlık takılma olabilir, bir daha bak
+
+            if (failStreak == 2)
+            {
+                string args = run.Args;
+                bool dnsIssue = res.Any(r => !r.Ok && r.Detail.StartsWith("DNS", StringComparison.Ordinal));
+                if (dnsIssue && args.Contains(DnsMain)) args = args.Replace(DnsMain, DnsAlt);
+                else if (dnsIssue && args.Contains(DnsAlt)) args = args.Replace(DnsAlt, DnsMain);
+                if (args != run.Args) altDns = args.Contains(DnsAlt);
+                if (args != run.Args) Log.Info("Bekçi: DNS sunucusu değiştiriliyor ({0})", args.Contains(DnsAlt) ? "77.88.8.1" : "77.88.8.8");
+                WatchStatus(token, "Bağlantı toparlanıyor", "GoodbyeDPI yeniden başlatılıyor…");
+                FlushDns();
+                string err;
+                if (!StartProcess(new DpiRun(run.Profile, args), token, out err))
+                {
+                    SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
+                    return WatchOkMs;
+                }
+                return WatchRetryMs;
+            }
+
+            // Yeniden başlatma da yetmedi: en uygun ayarı baştan ara (mevcut profil yine ilk denenir).
+            Log.Info("Bekçi: yeniden başlatma yetmedi, en uygun ayar baştan aranıyor");
+            failStreak = 0;
+            lastAutoStart = DateTime.UtcNow;
+            lock (sync)
+            {
+                // Kullanıcı bu arada kapattıysa ya da süreç değiştiyse dokunma
+                if (!wantOn || token.IsCancellationRequested) return WatchOkMs;
+                if (cts != null) cts.Cancel();
+            }
+            StopProcess();
+            Start(false, true);
+            return WatchOkMs;
+        }
+
+        /// <summary>Test: süreci 'beklenmedik şekilde' öldürür (çökme taklidi).</summary>
+        internal void SimKill()
+        {
+            Process p;
+            lock (sync) p = proc;
+            if (p != null) { try { p.Kill(); } catch { } }
+        }
+
         // ---------- Eski GoodbyeDPI servisi ----------
 
         public const string LegacyService = "GoodbyeDPI";
@@ -839,6 +1164,25 @@ namespace XRNet
 
         public void Dispose()
         {
+            wantOn = false;
+            bool hooked;
+            lock (sync)
+            {
+                disposed = true;
+                hooked = watchHooked;
+                watchHooked = false;
+                if (watchTimer != null) { watchTimer.Dispose(); watchTimer = null; }
+            }
+            if (hooked)
+            {
+                try
+                {
+                    NetworkChange.NetworkAddressChanged -= OnNetChanged;
+                    NetworkChange.NetworkAvailabilityChanged -= OnNetAvailability;
+                    SystemEvents.PowerModeChanged -= OnPowerMode;
+                }
+                catch (Exception) { }
+            }
             Cancel();
             StopProcess();
             job.Dispose();

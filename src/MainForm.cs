@@ -169,7 +169,7 @@ namespace XRNet
                     int ls = Theme.S(42);
                     e.Graphics.DrawImage(logo, new Rectangle((sidebar.Width - ls) / 2, Theme.S(16), ls, ls));
                 }
-                Theme.Draw(e.Graphics, "v1.0", Theme.F(7f), Theme.Line, new RectangleF(0, sidebar.Height - Theme.S(26), sidebar.Width, Theme.S(18)));
+                Theme.Draw(e.Graphics, "v1.1", Theme.F(7f), Theme.Line, new RectangleF(0, sidebar.Height - Theme.S(26), sidebar.Width, Theme.S(18)));
             };
             sidebar.MouseDown += DragWindow;
             Controls.Add(sidebar);
@@ -356,7 +356,8 @@ namespace XRNet
             }
             goBtn.Invalidate();
             statusLbl.Text = engine.StatusText;
-            statusLbl.ForeColor = engine.State == DpiState.On ? Theme.Green : engine.State == DpiState.Error ? Theme.Red : Theme.Text;
+            bool healing = engine.State == DpiState.On && (engine.StatusText == "İnternet kesildi" || engine.StatusText == "Bağlantı toparlanıyor");
+            statusLbl.ForeColor = healing ? Theme.Amber : engine.State == DpiState.On ? Theme.Green : engine.State == DpiState.Error ? Theme.Red : Theme.Text;
             subLbl.Text = engine.SubText;
 
             var isp = engine.Isp;

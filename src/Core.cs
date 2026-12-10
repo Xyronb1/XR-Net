@@ -20,7 +20,9 @@ namespace XRNet
         }
         // Binary'ler Program Files altında: oraya sadece yöneticiler yazabilir.
         public static string BinDir { get { return Path.Combine(InstallDir, "bin"); } }
-        public static string LogFile { get { return Path.Combine(DataDir, "log.txt"); } }
+        /// <summary>Testlerde günlüğü başka dosyaya yönlendirmek için.</summary>
+        public static string LogOverride;
+        public static string LogFile { get { return LogOverride ?? Path.Combine(DataDir, "log.txt"); } }
         public static string InstallDir
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName); }

@@ -45,6 +45,7 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 - **Tek tuş.** `AÇ`'a basarsın; XR Net senin hattında çalışan yöntemi gerçek bağlantı testiyle kendisi bulur ve hatırlar.
 - **Ayar bilmen gerekmez.** Profil seçimi, DNS yönlendirmesi ve hız ayarları otomatik. İsteyen her şeyi elle de seçebilir.
 - **Görünmeden çalışır.** Pencereyi kapatınca tepside (Linux'ta serviste) çalışmaya devam eder; bilgisayar açılınca erişimi kendisi açar.
+- **Kendini toparlar.** (Windows) Açıkken bağlantıyı 30 saniyede bir kontrol eder. İnternet gidip gelirse, bilgisayar uykudan dönerse, DNS takılırsa ya da GoodbyeDPI kapanırsa kendiliğinden düzeltir; Wi-Fi geç bağlansa bile gelince otomatik açılır.
 - **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
 - **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
 - **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.

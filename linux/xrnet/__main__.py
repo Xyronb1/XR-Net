@@ -291,6 +291,39 @@ def status(args):
     return EXIT_OK if e["state"] != "error" else EXIT_ERR
 
 
+def cloudflare(args):
+    """xrnet cloudflare [ac|kapat|durum]: sistemin DNS'ini Cloudflare yapar ya da eskisine dondurur."""
+    what = (args.arg or "durum").lower()
+    if what in ("on", "ac", "aç"):
+        body = {"on": True}
+    elif what in ("off", "kapat", "geri"):
+        body = {"on": False}
+    elif what in ("status", "durum"):
+        body = None
+    else:
+        _err("kullanim: xrnet cloudflare [ac|kapat|durum]")
+        return EXIT_USAGE
+    try:
+        if body is not None:
+            api("/api/sysdns", body, timeout=60)
+        d = api("/api/state?log=999999999")["sysdns"]
+    except HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8", "replace")).get("error", str(e))
+        except ValueError:
+            msg = str(e)
+        _err(msg)
+        return EXIT_ERR
+    except (RuntimeError, URLError, OSError) as e:
+        _err(str(e))
+        return EXIT_ERR
+    print("Cloudflare DNS: %s" % ("ACIK" if d.get("on") else "KAPALI"))
+    print("Kullanilan DNS: %s" % (", ".join(d.get("servers") or []) or "bilinmiyor"))
+    if d.get("error"):
+        print("Hata: %s" % d["error"])
+    return EXIT_OK
+
+
 def cleanup(args):
     """Kaldirma oncesi: kurallari siler, ag ayarlarini ilk degerlerine dondurur (root)."""
     if common.IS_LINUX and os.geteuid() != 0:
@@ -302,6 +335,12 @@ def cleanup(args):
     except firewall.FirewallError as e:
         _err(str(e))
     tweaks.revert(None)
+    from . import sysdns
+    try:
+        if sysdns.revert():
+            print("DNS eski haline dondu.")
+    except sysdns.DnsError as e:
+        _err(str(e))
     print("Kurallar silindi, ag ayarlari geri alindi.")
     return EXIT_OK
 
@@ -309,8 +348,9 @@ def cleanup(args):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="xrnet", description="XR Net %s - tek tusla DPI asma ve ag hizlandirma" % VERSION)
     p.add_argument("cmd", nargs="?", default="ui",
-                   choices=["ui", "on", "off", "status", "daemon", "selftest", "cleanup"],
+                   choices=["ui", "on", "off", "status", "cloudflare", "daemon", "selftest", "cleanup"],
                    help="yapilacak is (varsayilan: ui)")
+    p.add_argument("arg", nargs="?", help="cloudflare icin: ac | kapat | durum")
     p.add_argument("--no-autostart", action="store_true", help="daemon: acilista erisimi otomatik acma")
     p.add_argument("--live", action="store_true", help="selftest: internete cikan testleri de calistir")
     args = p.parse_args(argv)
@@ -321,6 +361,8 @@ def main(argv=None):
             return cli_onoff(args)
         if args.cmd == "status":
             return status(args)
+        if args.cmd == "cloudflare":
+            return cloudflare(args)
         if args.cmd == "cleanup":
             return cleanup(args)
         if args.cmd == "selftest":

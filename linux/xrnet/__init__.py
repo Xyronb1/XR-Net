@@ -1,2 +1,2 @@
 """XR Net (Linux): tek tusla DPI asma ve ag hizlandirma."""
-VERSION = "1.0"
+VERSION = "1.1"

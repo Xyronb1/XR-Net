@@ -151,7 +151,7 @@ border-radius:10px;padding:10px 18px;opacity:0;transition:.35s;pointer-events:no
     <button class="nav" data-p="boost"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Hızlandır</button>
     <button class="nav" data-p="adv"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Gelişmiş</button>
     <button class="nav" data-p="logp"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></svg>Günlük</button>
-    <div id="ver">v1.0</div>
+    <div id="ver">v1.1</div>
   </nav>
   <div id="main">
     <div id="top">
@@ -181,7 +181,11 @@ border-radius:10px;padding:10px 18px;opacity:0;transition:.35s;pointer-events:no
         <button class="btn pri" id="speedbtn" style="width:200px">HIZ TESTİ</button>
       </div>
       <div id="tw">
-        <div class="sec" style="margin-top:0;margin-bottom:10px">LINUX AĞ AYARLARI</div>
+        <div class="sec" style="margin-top:0;margin-bottom:10px">SİSTEM DNS'İ</div>
+        <div class="tw" id="cfdns"><label class="tg"><input type="checkbox" id="cfdnsin"><i></i></label>
+          <div class="t"><b>Cloudflare DNS (1.1.1.1 / 1.0.0.1)</b><small id="cfdnsinfo">Bilgisayarın DNS adresini Cloudflare yapar; kapatınca eskisine döner.</small></div>
+          <span class="badge no" id="cfdnsbadge">kapalı</span></div>
+        <div class="sec" style="margin-bottom:10px">LINUX AĞ AYARLARI</div>
         <div id="twlist"></div>
         <div class="btnrow"><button class="btn pri" id="twall">HEPSİNİ UYGULA</button><button class="btn" id="twsel">Seçilenleri uygula</button>
           <button class="btn" id="twrev">Geri al</button><span class="foot" id="twinfo"></span></div>
@@ -340,6 +344,12 @@ function renderTweaks(list){
 $("#twall").onclick=()=>act("tweaks_apply",{ids:S.tweaks.filter(t=>t.supported).map(t=>t.id)}).then(r=>r&&toast(r.done+" ayar uygulandı"+(r.skipped?", "+r.skipped+" atlandı":"")));
 $("#twsel").onclick=()=>{const ids=[...document.querySelectorAll(".tw")].filter(d=>d.querySelector("input").checked).map(d=>d.id.slice(3));
   if(!ids.length)return toast("Önce ayar seç");act("tweaks_apply",{ids}).then(r=>r&&toast(r.done+" ayar uygulandı"))};
+function renderSysdns(d){if(!d)return;const b=$("#cfdnsbadge"),i=$("#cfdnsin");
+  if(document.activeElement!==i)i.checked=d.on;b.className="badge "+(d.on?"ok":"no");
+  b.textContent=d.error?"hata":d.on?"açık":d.applied?"kısmen":"kapalı";
+  $("#cfdnsinfo").textContent=d.error?d.error:("Şu an kullanılan: "+(d.servers.length?d.servers.join(", "):"bilinmiyor")+(d.method?" ("+d.method+")":""))}
+$("#cfdnsin").onchange=e=>{const on=e.target.checked;$("#cfdnsinfo").textContent=on?"Cloudflare'e geçiliyor…":"Eski DNS'e dönülüyor…";
+  act("sysdns",{on},on?"DNS Cloudflare yapıldı":"DNS eski haline döndü")};
 $("#twrev").onclick=()=>act("tweaks_revert",{ids:null},"Tüm ayarlar ilk değerlerine döndü");
 
 // ---------- gelismis
@@ -395,7 +405,7 @@ let fails=0,timer=null;
 async function poll(now){
   clearTimeout(timer);
   try{S=await api("/api/state?log="+logSeq);fails=0;$("#offline").classList.remove("show");
-    renderAccess(S.engine);renderSpeed(S.speed);renderTweaks(S.tweaks);renderLog(S.log);
+    renderAccess(S.engine);renderSpeed(S.speed);renderTweaks(S.tweaks);renderSysdns(S.sysdns);renderLog(S.log);
     $("#ver").textContent="v"+S.version;if(!advDirty&&!adv.loaded){adv.loaded=1;loadAdv()}else if(!advDirty)loadAdvSoft();
   }catch(e){if(++fails>3)$("#offline").classList.add("show")}
   const busy=S&&(S.speed.running||S.engine.state==="working");

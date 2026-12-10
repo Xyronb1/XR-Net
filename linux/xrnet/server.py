@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, common, desync, dns, service, tweaks
+from . import VERSION, common, desync, dns, service, sysdns, tweaks
 from .common import log
 
 WEB_DIR = os.path.join(common.APP_DIR, "web")
@@ -35,6 +35,7 @@ class App(object):
         self.store, self.engine, self.speed, self.token = store, engine, speed, token
         self._tw_cache = (0, None)
         self._pin_cache = (0, None)
+        self._dns_cache = (0, None)
         self.lock = threading.Lock()
 
     def tweak_status(self, fresh=False):
@@ -56,11 +57,22 @@ class App(object):
             self._pin_cache = (time.time(), v)
         return v
 
+    def sysdns_status(self, fresh=False):
+        import time
+        t, v = self._dns_cache
+        if fresh or v is None or time.time() - t > 4:
+            try:
+                v = sysdns.status() if common.IS_LINUX else {"on": False, "applied": False, "method": None, "servers": []}
+            except Exception as e:
+                v = {"on": False, "applied": False, "method": None, "servers": [], "error": str(e)[:160]}
+            self._dns_cache = (time.time(), v)
+        return v
+
     def state(self, log_seq):
         with self.store.lock:
             cfg = json.loads(json.dumps(self.store.config))
         return {"version": VERSION, "engine": self.engine.snapshot(), "speed": self.speed.snapshot(),
-                "tweaks": self.tweak_status(), "config": cfg, "pinned": self.pinned(),
+                "tweaks": self.tweak_status(), "sysdns": self.sysdns_status(), "config": cfg, "pinned": self.pinned(),
                 "profiles": [{"id": p[0], "name": p[1], "desc": desync.describe(p[2]), "dns": p[3]}
                              for p in desync.PROFILES],
                 "custom_desc": desync.describe(cfg.get("custom")),
@@ -110,6 +122,18 @@ class App(object):
             except Exception as e:
                 return 500, {"error": "Başlangıç ayarı değiştirilemedi: %s" % e}
             self.pinned(True)
+        elif name == "sysdns":
+            try:
+                if body.get("on"):
+                    method = sysdns.apply()
+                    log("Sistem DNS'i Cloudflare yapıldı (%s)", method)
+                else:
+                    if sysdns.revert():
+                        log("Sistem DNS'i eski haline döndü")
+            except sysdns.DnsError as e:
+                self.sysdns_status(True)
+                return 500, {"error": "DNS değiştirilemedi: %s" % e}
+            return 200, {"ok": True, "sysdns": self.sysdns_status(True)}
         elif name == "flush_dns":
             dns.flush_system_cache()
         else:

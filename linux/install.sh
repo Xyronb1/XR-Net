@@ -166,7 +166,24 @@ if [ -n "$USER_NAME" ]; then  # masaustune kisayol
     printf '%s\n' "$DESKTOP_ENTRY" > "$DESK/xrnet.desktop"
     chown "$USER_NAME" "$DESK/xrnet.desktop" 2>/dev/null
     chmod 755 "$DESK/xrnet.desktop"
-    have gio && su "$USER_NAME" -s /bin/sh -c "gio set '$DESK/xrnet.desktop' metadata::trusted true" 2>/dev/null
+    # "guvenilir" isareti: yoksa her acilista "guvenilmeyen baslatici" uyarisi cikar. Isaret kullanicinin
+    # oturumunda (gvfs, D-Bus) tutulur; root'tan yazmak icin kullanicinin oturum adresi verilir.
+    # GNOME/MATE/Cinnamon metadata::trusted'a, XFCE 4.18+ dosyanin SHA-256 ozetine bakar.
+    if have gio; then
+      UID_N=$(id -u "$USER_NAME" 2>/dev/null)
+      SUM=$(sha256sum "$DESK/xrnet.desktop" 2>/dev/null | cut -d' ' -f1)
+      BUS="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID_N/bus XDG_RUNTIME_DIR=/run/user/$UID_N"
+      [ -S "/run/user/$UID_N/bus" ] || BUS=""
+      su "$USER_NAME" -s /bin/sh -c "$BUS gio set '$DESK/xrnet.desktop' metadata::trusted true; \
+        [ -z '$SUM' ] || $BUS gio set '$DESK/xrnet.desktop' metadata::xfce-exe-checksum '$SUM'" >/dev/null 2>&1
+    fi
+    # cift tiklayinca acan baslatici (kisayolu desteklemeyen masaustleri icin)
+    printf '#!/bin/sh
+# XR Net baslatici: arayuzu acar (sifre gerekmez)
+exec /usr/local/bin/xrnet "$@"
+' > "$DESK/XR Net.sh"
+    chown "$USER_NAME" "$DESK/XR Net.sh" 2>/dev/null
+    chmod 755 "$DESK/XR Net.sh"
   fi
 fi
 

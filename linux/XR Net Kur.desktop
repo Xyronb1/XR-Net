@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=XR Net Kur
+Name[en]=Install XR Net
+Comment=XR Net'i kurar, masaustune kisayol koyar ve acar
+Exec=sh -c 'exec sh "$(dirname "$0")/XR-Net-Kur.sh"' %k
+Icon=system-software-install
+Terminal=true
+Categories=Network;

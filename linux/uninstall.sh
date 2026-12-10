@@ -35,7 +35,7 @@ rm -rf /opt/xrnet /usr/local/bin/xrnet /usr/local/bin/xrnet-daemon /etc/xrnet /v
 rm -f /usr/share/applications/xrnet.desktop /usr/share/icons/hicolor/256x256/apps/xrnet.png /usr/share/pixmaps/xrnet.png
 rm -f /etc/sysctl.d/99-xrnet.conf /etc/modules-load.d/xrnet.conf /etc/NetworkManager/conf.d/99-xrnet-wifi.conf
 for h in /home/* /root; do
-  for d in "$h/Desktop" "$h/Masaüstü" "$h/Masaustu"; do rm -f "$d/xrnet.desktop" 2>/dev/null; done
+  for d in "$h/Desktop" "$h/Masaüstü" "$h/Masaustu"; do rm -f "$d/xrnet.desktop" "$d/XR Net.sh" 2>/dev/null; done
   rm -rf "$h/.config/xrnet" 2>/dev/null
 done
 echo "==> XR Net kaldirildi. (Gunluk dosyasi duruyor: /var/log/xrnet.log)"

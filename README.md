@@ -167,9 +167,11 @@ Sisteminde `curl` yoksa `wget` ile:
 wget -qO- https://github.com/Xyronb1/XR-Net/releases/latest/download/xrnet-linux.tar.gz | tar xz && cd xrnet-linux && sh install.sh
 ```
 
+**Flash bellekten ya da indirdiğin klasörden tıklayarak:** `XR Net Linux` klasörünü aç ve **XR Net Kur** simgesine çift tıkla. "Güvenilmeyen başlatıcı" uyarısı çıkarsa **Yine de çalıştır** (Launch Anyway) de. Bir terminal açılır, kurulumu yapar, masaüstüne kısayol koyar ve XR Net'i açar. Terminalden `sh XR-Net-Kur.sh` ile de aynı kurulum çalışır.
+
 Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi). Sonra:
 
-- Uygulama menüsünde ve masaüstünde **XR Net** simgesi oluşur.
+- Uygulama menüsünde ve masaüstünde **XR Net** simgesi oluşur; masaüstüne ayrıca çift tıklayınca açan **XR Net.sh** konur.
 - XR Net servis olarak kurulur; bilgisayar açılınca arka planda başlar ve erişimi kendisi açar.
 - Günlük kullanımda `sudo` gerekmez: simgeye tıklaman ya da terminale `xrnet` yazman yeterli.
 
@@ -204,7 +206,7 @@ Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi)
 
 ### Linux
 
-Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açman yeterli. Terminalden de yönetebilirsin:
+Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açman yeterli. **Hızlandır** sayfasındaki **Cloudflare DNS** anahtarı bilgisayarın DNS'ini 1.1.1.1 / 1.0.0.1 yapar; kapatınca ya da XR Net'i kaldırınca eski DNS aynen geri gelir. Terminalden de yönetebilirsin:
 
 | Komut | Ne yapar? |
 |---|---|
@@ -212,6 +214,7 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | `xrnet on` | Erişimi açar, uygun profili bulur |
 | `xrnet off` | Erişimi kapatır |
 | `xrnet status` | Durumu, profili ve test sitelerini gösterir |
+| `xrnet cloudflare ac` | Sistemin DNS'ini Cloudflare'e (1.1.1.1 / 1.0.0.1) çevirir; `kapat` eski haline döndürür, `durum` gösterir |
 | `xrnet selftest` | Kendi kendini test eder (internete çıkmadan) |
 | `xrnet selftest --live` | Profilleri gerçek bağlantıyla dener ve sonuçları listeler |
 
@@ -379,7 +382,7 @@ Hayır. Ayarların hepsi işletim sisteminin resmi olarak desteklediği ağ ayar
 <details>
 <summary><b>Linux'ta her seferinde sudo yazmam gerekiyor mu?</b></summary>
 <br />
-Hayır. Yönetici şifresi yalnızca kurulum ve kaldırma sırasında bir kez sorulur. Kurulumdan sonra XR Net arka planda servis olarak çalışır; arayüzü ve <code>xrnet</code> komutunu normal kullanıcıyla kullanırsın.
+Hayır. Yönetici şifresi yalnızca kurulum ve kaldırma sırasında bir kez sorulur; dosyaları GitHub'dan, flash bellekten ya da masaüstünden kurman fark etmez. Kurulumdan sonra XR Net arka planda servis olarak çalışır; masaüstü kısayolunu, arayüzü ve <code>xrnet</code> komutunu şifresiz, normal kullanıcıyla kullanırsın.
 </details>
 
 <br />

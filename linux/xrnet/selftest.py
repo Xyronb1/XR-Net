@@ -146,6 +146,7 @@ def offline():
           "Hedef IP dogrulama (ozel/yerel/enjeksiyon reddi)")
 
     tweak_test()
+    sysdns_test()
     api_test()
 
 
@@ -179,6 +180,45 @@ def tweak_test():
         check(all(tweaks.read_sysctl(k) == v for k, v in vals.items()), "Geri al ilk degerleri geri yazdi")
     finally:
         tweaks.SYSCTL_DIR = old
+
+
+def sysdns_test():
+    """Cloudflare DNS: duz resolv.conf yolu gecici dosyada (gercek sisteme dokunmaz)."""
+    from . import sysdns
+    tmpdir = tempfile.mkdtemp(prefix="xrnet-dns-")
+    old_path = sysdns.RESOLV_CONF
+    try:
+        orig = "# saglayici\nnameserver 192.168.1.1\nsearch lan\noptions edns0\n"
+        path = os.path.join(tmpdir, "resolv.conf")
+        with open(path, "w") as f:
+            f.write(orig)
+        sysdns.RESOLV_CONF = path
+        sysdns._resolv_apply()
+        with open(path) as f:
+            new = f.read()
+        check("nameserver 1.1.1.1" in new and "nameserver 1.0.0.1" in new and "192.168.1.1" not in new
+              and "search lan" in new and "options edns0" in new, "Cloudflare DNS yazildi (resolv.conf)")
+        check((sysdns._load_backup() or {}).get("method") == "resolv", "Eski DNS yedeklendi")
+        check(sysdns.revert(), "DNS geri alindi")
+        with open(path) as f:
+            check(f.read() == orig, "resolv.conf birebir eski haline dondu")
+        check(sysdns._load_backup() is None and not sysdns.revert(), "Yedek silindi, ikinci geri alma zararsiz")
+        if hasattr(os, "symlink") and common.IS_LINUX:
+            real = os.path.join(tmpdir, "real.conf")
+            with open(real, "w") as f:
+                f.write("nameserver 10.0.0.1\n")
+            os.remove(path)
+            os.symlink(real, path)
+            sysdns._resolv_apply()
+            check(not os.path.islink(path), "Baglantili resolv.conf dosyayla degisti")
+            sysdns.revert()
+            check(os.path.islink(path) and os.readlink(path) == real, "Baglanti (symlink) geri kondu")
+    finally:
+        sysdns.RESOLV_CONF = old_path
+        try:
+            os.remove(os.path.join(common.VAR_DIR, "sysdns-backup.json"))
+        except OSError:
+            pass
 
 
 def api_test():

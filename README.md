@@ -272,7 +272,9 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Ne yapmak istiyorsun? | Nasıl? |
 |---|---|
 | Erişimi aç / kapat | **Erişim** sekmesindeki büyük tuşa bas. İlk seferde Android "bağlantı isteği" (VPN izni) sorar; **Tamam** de |
-| Kapatmanın kısa yolu | Bildirimdeki **Kapat** düğmesi |
+| Bildirim panelinden aç / kapat | Uygulamada **Hızlı ayarlara ekle → EKLE** (Android 13+ tek dokunuş). Eski sürümlerde: paneli iki kez aşağı çek → kalem simgesi → **XR Net**'i sürükle. Sonra uçak modu gibi tek dokunuşla açılıp kapanır (Android 7+) |
+| Durumu gör | Açıkken bildirimde **DPI açık** ve kullanılan yöntem yazar; **Kapat** düğmesiyle kapatılır |
+| Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
 | Başka siteler de denensin | **Açılmayan siteler** kutusuna yaz (virgülle ayır) |
 | Yöntemi elle seç | **Yöntem** listesinden seç; varsayılan **Otomatik** çalışanı kendisi bulur |
 | Hızını ölç | **Hız testi** sekmesi → **HIZ TESTİ** (ping, jitter, indirme, yükleme) |

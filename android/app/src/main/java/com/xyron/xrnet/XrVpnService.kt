@@ -58,7 +58,30 @@ object XrState {
         }
     }
 
-    fun set(f: (UiState) -> UiState) { state.value = f(state.value) }
+    @Volatile private var appCtx: Context? = null
+
+    /** Hizli ayarlar dugmesini guncelleyebilmek icin uygulama baglamini tutar. */
+    fun init(ctx: Context) { if (appCtx == null) appCtx = ctx.applicationContext }
+
+    fun set(f: (UiState) -> UiState) {
+        val old: UiState
+        val new: UiState
+        synchronized(this) {
+            old = state.value
+            new = f(old)
+            state.value = new
+        }
+        if (old.active != new.active || old.phase != new.phase) appCtx?.let { refreshTile(it) }
+    }
+
+    /** Durum degisince sistemden hizli ayarlar dugmesini yeniden cizmesini ister (Android 7+). */
+    private fun refreshTile(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 24) return
+        try {
+            android.service.quicksettings.TileService.requestListeningState(ctx, android.content.ComponentName(ctx, XrTileService::class.java))
+        } catch (_: Exception) {
+        }
+    }
     val flow: StateFlow<UiState> get() = state
 }
 
@@ -91,12 +114,18 @@ class XrVpnService : VpnService() {
     @Volatile private var netChanged = false
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        XrState.init(this)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopAll("Erişim kapatıldı")
+            stopAll("Erişim kapatıldı", byUser = true)
             return START_NOT_STICKY
         }
-        startForegroundCompat("Bağlanıyor…")
+        startForegroundCompat("DPI açılıyor…", "Uygun yöntem aranıyor")
+        cancelAlert()
         if (!running) startAll()
         return START_STICKY
     }
@@ -114,8 +143,11 @@ class XrVpnService : VpnService() {
         override fun protect(s: Socket) = this@XrVpnService.protect(s)
         override fun protect(s: DatagramSocket) = this@XrVpnService.protect(s)
         override fun setTtl(s: Socket, ttl: Int): Boolean = try {
-            ParcelFileDescriptor.fromSocket(s).use { Os.setsockoptInt(it.fileDescriptor, IPPROTO_IP, IP_TTL, ttl) }
-            true
+            // Os.setsockoptInt Android 8+; eskilerde "ters sira" yontemleri otomatik taramada atlanir
+            if (Build.VERSION.SDK_INT >= 26) {
+                ParcelFileDescriptor.fromSocket(s).use { Os.setsockoptInt(it.fileDescriptor, IPPROTO_IP, IP_TTL, ttl) }
+                true
+            } else false
         } catch (_: Exception) {
             false
         }
@@ -241,6 +273,7 @@ class XrVpnService : VpnService() {
         if (!running) return
         if (bestScore < 0) {
             XrState.set { it.copy(phase = Phase.Error, title = "İnternet yok", sub = "Bağlantı gelince kendiliğinden denenecek", method = best.name, results = res.drop(1)) }
+            startForegroundCompat("DPI açık · internet bekleniyor", "Bağlantı gelince kendiliğinden denenecek")
             XrState.log("İnternet yok: " + res.joinToString { "${it.host} ${it.detail}" })
             return
         }
@@ -258,7 +291,7 @@ class XrVpnService : VpnService() {
             it.copy(phase = Phase.On, title = if (all) "Erişim açık" else if (ok == 0) "Açık, siteler açılmadı" else "Kısmen açık",
                 sub = sub, method = e.method.name, results = res.drop(1))
         }
-        startForegroundCompat(if (all) "Erişim açık · ${e.method.name}" else "Kısmen açık · ${e.method.name}")
+        startForegroundCompat(if (all) "DPI açık" else "DPI kısmen açık", "${e.method.name} · $sub")
     }
 
     private fun updateStats(e: Engine) {
@@ -302,7 +335,7 @@ class XrVpnService : VpnService() {
     }
 
     @Synchronized
-    private fun stopAll(reason: String?) {
+    private fun stopAll(reason: String?, byUser: Boolean = false) {
         val wasRunning = running
         running = false
         synchronized(wake) { wake.notifyAll() }
@@ -321,28 +354,62 @@ class XrVpnService : VpnService() {
             XrState.log(reason)
         }
         XrState.set { it.copy(active = false) }
+        // Kullanici kapatmadiysa (baska VPN, tunel koptu) haber ver; kendisi kapattiysa eski uyariyi temizle
+        if (byUser) cancelAlert() else if (wasRunning && reason != null) postAlert(reason)
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
 
-    private fun startForegroundCompat(text: String) {
+    private fun ensureChannels(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT < 26) return
+        if (nm.getNotificationChannel(CHANNEL) == null)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "DPI durumu", NotificationManager.IMPORTANCE_LOW))
+        if (nm.getNotificationChannel(CHANNEL_ALERT) == null)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "DPI kapandı uyarısı", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    private val piFlags get() = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+
+    private fun builder(channel: String) =
+        if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else @Suppress("DEPRECATION") Notification.Builder(this)
+
+    /** Kalici durum bildirimi: "DPI açık" + yontem. Ayni kimlikle tekrar cagrilinca guncellenir. */
+    private fun startForegroundCompat(title: String, text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "XR Net durumu", NotificationManager.IMPORTANCE_LOW))
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        ensureChannels(nm)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), piFlags)
         val stop = PendingIntent.getService(this, 1, Intent(this, XrVpnService::class.java).setAction(ACTION_STOP), piFlags)
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
-        val n = b.setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("XR Net")
+        val n = builder(CHANNEL).setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .setShowWhen(false)
             .addAction(@Suppress("DEPRECATION") Notification.Action.Builder(0, "Kapat", stop).build())
             .build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(NOTIF_ID, n)
+    }
+
+    /** DPI kullanici istemeden kapandiysa sesli/gorunur tek seferlik uyari. */
+    private fun postAlert(reason: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannels(nm)
+            val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), piFlags)
+            val n = builder(CHANNEL_ALERT).setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("DPI kapandı")
+                .setContentText("$reason. Tekrar açmak için dokun.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(ALERT_ID, n)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun cancelAlert() {
+        try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ALERT_ID) } catch (_: Exception) {}
     }
 
     companion object {
@@ -350,6 +417,8 @@ class XrVpnService : VpnService() {
         const val DNS_IP = "10.111.0.53"
         private const val CHANNEL = "status"
         private const val NOTIF_ID = 1
+        private const val CHANNEL_ALERT = "alert"
+        private const val ALERT_ID = 2
         private const val IPPROTO_IP = 0
         private const val IP_TTL = 2
 

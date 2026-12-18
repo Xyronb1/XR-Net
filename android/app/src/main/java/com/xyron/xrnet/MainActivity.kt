@@ -2,6 +2,10 @@ package com.xyron.xrnet
 
 import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.drawable.Icon
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -74,10 +78,49 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        XrState.init(this)
         window.statusBarColor = android.graphics.Color.parseColor("#0E0F1A")
         window.navigationBarColor = android.graphics.Color.parseColor("#0E0F1A")
-        setContent { App(onToggle = ::toggle) }
+        setContent { App(onToggle = ::toggle, onAddTile = ::addTile) }
+        // Hizli ayarlar dugmesinden "ac" ile gelindiyse (izin gerekiyordu) hemen baslat
+        if (savedInstanceState == null) handleAutostart(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleAutostart(intent)
+    }
+
+    private fun handleAutostart(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_AUTOSTART, false) != true) return
+        i.removeExtra(EXTRA_AUTOSTART)
+        if (!XrState.state.value.active) toggle()
+    }
+
+    /** Android 13+: sistemin "hizli ayarlara ekle" penceresini acar. Eskilerde elle ekleme tarifi gosterilir. */
+    private fun addTile(done: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33) {
+            done("Bildirim panelini iki kez aşağı çek → kalem (düzenle) simgesi → XR Net'i yukarı sürükle.")
+            return
+        }
+        val sbm = getSystemService(StatusBarManager::class.java)
+        if (sbm == null) { done("Bu cihaz desteklemiyor; panelden elle ekle."); return }
+        sbm.requestAddTileService(
+            ComponentName(this, XrTileService::class.java), "XR Net",
+            Icon.createWithResource(this, R.drawable.ic_stat), mainExecutor,
+        ) { r ->
+            done(
+                when (r) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Eklendi. Bildirim panelinden aç/kapat."
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Zaten ekli."
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "Eklenmedi."
+                    else -> "Eklenemedi; panelden elle ekle: kalem simgesi → XR Net."
+                },
+            )
+        }
+    }
+
+    companion object { const val EXTRA_AUTOSTART = "autostart" }
 
     private fun toggle() {
         val s = XrState.state.value
@@ -96,7 +139,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(onToggle: () -> Unit) {
+private fun App(onToggle: () -> Unit, onAddTile: ((String) -> Unit) -> Unit) {
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -106,7 +149,7 @@ private fun App(onToggle: () -> Unit) {
         }
         Box(Modifier.weight(1f)) {
             when (tab) {
-                0 -> AccessScreen(onToggle)
+                0 -> AccessScreen(onToggle, onAddTile)
                 1 -> SpeedScreen()
                 else -> LogScreen()
             }
@@ -128,7 +171,7 @@ private fun App(onToggle: () -> Unit) {
 }
 
 @Composable
-private fun AccessScreen(onToggle: () -> Unit) {
+private fun AccessScreen(onToggle: () -> Unit, onAddTile: ((String) -> Unit) -> Unit) {
     val s by XrState.flow.collectAsState()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { Prefs(ctx) }
@@ -171,7 +214,7 @@ private fun AccessScreen(onToggle: () -> Unit) {
             InfoRow("Yöntem", s.method ?: "—", if (s.method != null) C.cyan else C.muted)
             Divider()
             if (s.results.isEmpty()) InfoRow("Test siteleri", "Test edilmedi", C.muted)
-            else s.results.forEach { r -> InfoRow(r.host, if (r.ok) "açılıyor" else r.detail, if (r.ok) C.green else C.red) }
+            else for (r in s.results) InfoRow(r.host, if (r.ok) "açılıyor" else r.detail, if (r.ok) C.green else C.red)
             if (s.phase == Phase.On) {
                 Divider()
                 InfoRow("Trafik", "↑ ${mb(s.up)}  ↓ ${mb(s.down)} · ${s.conns} bağlantı", C.text)
@@ -200,6 +243,22 @@ private fun AccessScreen(onToggle: () -> Unit) {
         }
         Text("Değişiklik bir sonraki açılışta geçerli olur.", color = C.muted, fontSize = 12.sp,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+
+        Spacer(Modifier.height(18.dp))
+        var tileMsg by remember { mutableStateOf<String?>(null) }
+        Card {
+            Row(
+                Modifier.fillMaxWidth().clickable { onAddTile { tileMsg = it } }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Hızlı ayarlara ekle", color = C.text, fontSize = 15.sp)
+                    Text("Bildirim panelinden tek dokunuşla aç/kapat", color = C.muted, fontSize = 12.sp)
+                }
+                Text("EKLE", color = C.cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        tileMsg?.let { Text(it, color = C.muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) }
 
         Spacer(Modifier.height(18.dp))
         Text("AÇILMAYAN SİTELER", color = C.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
@@ -297,7 +356,7 @@ private fun LogScreen() {
     val lines by XrState.log.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (lines.isEmpty()) Text("Henüz kayıt yok. Erişimi açınca burada ne olduğunu görürsün.", color = C.muted, fontSize = 13.sp)
-        lines.forEach { Text(it, color = C.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 2.dp)) }
+        for (line in lines) Text(line, color = C.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 2.dp))
     }
 }
 
@@ -332,4 +391,4 @@ private fun Stat(label: String, value: String) {
 
 private fun mb(b: Long) = if (b < 1_000_000) "${b / 1000} KB" else String.format(Locale.US, "%.1f MB", b / 1e6)
 
-private object BuildConfigVersion { const val NAME = "1.1.0" }
+private object BuildConfigVersion { const val NAME = "1.1.1" }

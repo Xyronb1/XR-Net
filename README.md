@@ -21,7 +21,7 @@
 <img src="https://img.shields.io/badge/Android-5.0%2B-000000?style=flat-square&logo=android&logoColor=white" alt="Android 5.0 ve üstü" />
 <img src="https://img.shields.io/badge/hızlandırma-35%20%2B%2035%20ayar-000000?style=flat-square" alt="35 + 35 hızlandırma ayarı" />
 <img src="https://img.shields.io/badge/dil-Türkçe-000000?style=flat-square" alt="Türkçe" />
-<img src="https://img.shields.io/badge/lisans-MIT-000000?style=flat-square" alt="MIT lisansı" />
+<img src="https://img.shields.io/badge/lisans-Apache--2.0-000000?style=flat-square" alt="Apache 2.0 lisansı" />
 
 <br /><br />
 
@@ -521,7 +521,7 @@ python tools/readme-art/render.py
 
 XR Net'in Windows sürümü, paket işleme için [ValdikSS/GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) (Apache 2.0) ve [basil00/WinDivert](https://github.com/basil00/WinDivert) (LGPL 3.0 / GPL 2.0) projelerinin resmi derlemelerini kullanır; lisans metinleri [`vendor/gdpi/licenses`](vendor/gdpi/licenses) klasöründedir. Linux sürümündeki yöntemler bu projelerden esinlenerek sıfırdan yazılmıştır.
 
-XR Net'in kendi kodu [MIT lisansı](LICENSE) ile dağıtılır.
+XR Net'in kendi kodu [Apache 2.0 lisansı](LICENSE) ile dağıtılır.
 
 > [!CAUTION]
 > XR Net, internet erişiminin teknik olarak nasıl kısıtlandığını ve aşıldığını gösteren genel amaçlı bir ağ aracıdır. Kullanımından doğan yasal sorumluluk kullanıcıya aittir; lütfen bulunduğun ülkenin mevzuatına uygun şekilde kullan.

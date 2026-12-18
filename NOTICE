@@ -1,0 +1,6 @@
+XR Net
+Copyright 2026 Xyron
+
+XR Net'in Windows surumu, vendor/ klasorundeki ucuncu taraf bilesenleri kendi
+lisanslariyla birlikte dagitir (GoodbyeDPI: Apache 2.0, WinDivert: LGPL 3.0 /
+GPL 2.0). Lisans metinleri: vendor/gdpi/licenses

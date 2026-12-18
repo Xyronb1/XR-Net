@@ -6,11 +6,11 @@
 
 <br />
 
-**Engelli sitelere tek tuşla erişim ve 35 ayarlık ağ hızlandırma.<br />Windows 10, Windows 11 ve Linux için; ayar bilgisi gerektirmez.**
+**Engelli sitelere tek tuşla erişim ve 35 ayarlık ağ hızlandırma.<br />Windows 10, Windows 11, Linux ve Android için; ayar bilgisi gerektirmez.**
 
 <br />
 
-<a href="#-kurulum"><img src="https://img.shields.io/badge/indir-windows%20%7C%20linux-ffffff?style=for-the-badge&labelColor=000000" alt="İndir" /></a>
+<a href="#-kurulum"><img src="https://img.shields.io/badge/indir-windows%20%7C%20linux%20%7C%20android-ffffff?style=for-the-badge&labelColor=000000" alt="İndir" /></a>
 <a href="#-nasıl-çalışır"><img src="https://img.shields.io/badge/nasıl-çalışır%3F-ffffff?style=for-the-badge&labelColor=000000" alt="Nasıl çalışır?" /></a>
 
 <br /><br />
@@ -18,6 +18,7 @@
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Xyronb1/XR-Net?style=flat-square&color=000000&label=s%C3%BCr%C3%BCm&logo=github&logoColor=white" alt="Son sürüm" /></a>
 <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-000000?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 ve 11" />
 <img src="https://img.shields.io/badge/Linux-Pardus%20%7C%20Debian%20%7C%20Ubuntu%20%7C%20Fedora%20%7C%20Arch-000000?style=flat-square&logo=linux&logoColor=white" alt="Linux" />
+<img src="https://img.shields.io/badge/Android-5.0%2B-000000?style=flat-square&logo=android&logoColor=white" alt="Android 5.0 ve üstü" />
 <img src="https://img.shields.io/badge/hızlandırma-35%20%2B%2035%20ayar-000000?style=flat-square" alt="35 + 35 hızlandırma ayarı" />
 <img src="https://img.shields.io/badge/dil-Türkçe-000000?style=flat-square" alt="Türkçe" />
 <img src="https://img.shields.io/badge/lisans-MIT-000000?style=flat-square" alt="MIT lisansı" />
@@ -151,6 +152,25 @@ Get-FileHash .\XRNet.exe -Algorithm SHA256
 
 </details>
 
+<details>
+<summary><b>PowerShell yerine Komut İstemi (CMD) kullanmak istersen</b></summary>
+
+<br />
+
+Başlat → "cmd" yaz → Enter, sonra şunu yapıştır. Yukarıdaki PowerShell komutunun aynısını çalıştırır (indirir, özetini doğrular, Masaüstüne koyar, açar):
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Xyronb1/XR-Net/main/install.ps1 | iex"
+```
+
+PowerShell'e hiç dokunmadan, sadece Windows'la gelen `curl` ile indirip açmak için:
+
+```bat
+curl -fL -o "%USERPROFILE%\Desktop\XRNet.exe" https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.exe && start "" "%USERPROFILE%\Desktop\XRNet.exe"
+```
+
+</details>
+
 İlk açılışta XR Net kendini `C:\Program Files\XR Net` klasörüne kopyalar ve başlangıca sabitler. Masaüstündeki dosyayı sonradan silebilirsin.
 
 ### Linux
@@ -188,6 +208,35 @@ Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi)
 
 </details>
 
+### Android
+
+**[⬇ XRNet.apk dosyasını indir](https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.apk)** (doğrudan indirme bağlantısı, her zaman son sürüm)
+
+1. Bağlantıyı telefonun tarayıcısında aç; `XRNet.apk` iner.
+2. İnen dosyaya dokun. "Bilinmeyen uygulamalar" uyarısı çıkarsa **Ayarlar**'a gir, tarayıcın için **Bu kaynaktan izin ver**'i aç ve geri dön.
+3. **Yükle**'ye dokun, sonra XR Net'i aç.
+
+Android 5.0 ve üstü telefon ve tabletlerde çalışır; root gerekmez. Android sürümü iki şeyi yapar: **engelli sitelere erişim** ve **hız testi**. Bilgisayar sürümlerindeki hızlandırma ayarları Android'de yoktur, çünkü Android bu ayarlara uygulamaların dokunmasına izin vermez.
+
+<details>
+<summary><b>Bilgisayardan telefona kurmak istersen (USB ile)</b></summary>
+
+<br />
+
+Telefonda **Geliştirici seçenekleri → USB hata ayıklama** açık olmalı ve bilgisayarda [Android platform araçları](https://developer.android.com/tools/releases/platform-tools) (`adb`) kurulu olmalı. PowerShell ya da CMD'de:
+
+```bat
+curl -fL -o XRNet.apk https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.apk && adb install -r XRNet.apk
+```
+
+Linux'ta:
+
+```bash
+curl -fLO https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.apk && adb install -r XRNet.apk
+```
+
+</details>
+
 <br />
 
 ## ✦ Kullanım
@@ -217,6 +266,19 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | `xrnet cloudflare ac` | Sistemin DNS'ini Cloudflare'e (1.1.1.1 / 1.0.0.1) çevirir; `kapat` eski haline döndürür, `durum` gösterir |
 | `xrnet selftest` | Kendi kendini test eder (internete çıkmadan) |
 | `xrnet selftest --live` | Profilleri gerçek bağlantıyla dener ve sonuçları listeler |
+
+### Android
+
+| Ne yapmak istiyorsun? | Nasıl? |
+|---|---|
+| Erişimi aç / kapat | **Erişim** sekmesindeki büyük tuşa bas. İlk seferde Android "bağlantı isteği" (VPN izni) sorar; **Tamam** de |
+| Kapatmanın kısa yolu | Bildirimdeki **Kapat** düğmesi |
+| Başka siteler de denensin | **Açılmayan siteler** kutusuna yaz (virgülle ayır) |
+| Yöntemi elle seç | **Yöntem** listesinden seç; varsayılan **Otomatik** çalışanı kendisi bulur |
+| Hızını ölç | **Hız testi** sekmesi → **HIZ TESTİ** (ping, jitter, indirme, yükleme) |
+| Ne olduğunu gör | **Günlük** sekmesi |
+
+Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Bildirim çubuğundaki anahtar simgesi bundan kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
 
 <br />
 
@@ -316,6 +378,8 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 | Fedora, RHEL, Rocky, AlmaLinux | 64 bit | ☑️ Destekleniyor |
 | Arch, Manjaro, EndeavourOS | 64 bit | ☑️ Destekleniyor |
 | openSUSE, Alpine, Void, Solus, Mageia, Gentoo | 64 bit | ☑️ Destekleniyor |
+| Android 5.0 ve üstü (telefon, tablet) | ARM, ARM64, x86 | ☑️ Destekleniyor |
+| iPhone / iPad (iOS) | – | ❌ Yok (Apple, VPN tabanlı uygulamaları yalnızca App Store üzerinden ve ücretli geliştirici hesabıyla dağıtmaya izin veriyor) |
 
 > [!IMPORTANT]
 > **Linux dağıtımları hakkında not:** XR Net'in Linux sürümü, yalnızca dağıtımlar arasında ortak olan bileşenleri (Python 3 standart kütüphanesi, Linux çekirdeğinin sysctl arayüzü, nftables / iptables ve yaygın servis yöneticileri) kullanacak şekilde tasarlanmıştır. Bu nedenle yaygın dağıtımların büyük çoğunluğunda sorunsuz çalışması beklenmektedir. Ancak uygulama şu ana kadar yalnızca **Pardus 25.2** üzerinde uçtan uca test edilmiştir; tabloda "Destekleniyor" olarak işaretlenen dağıtımlarda ayrıca doğrulanmamıştır. Özellikle standart dışı çekirdek yapılandırmasına, salt okunur sistem dosyalarına (ör. Fedora Silverblue, NixOS) ya da alışılmadık bir servis yöneticisine sahip sistemlerde beklenmedik davranışlarla karşılaşılabilir. Böyle bir durumda `xrnet selftest` çıktısıyla birlikte [bir hata kaydı açmanız](../../issues/new) sorunun hızla çözülmesine yardımcı olacaktır.
@@ -328,6 +392,7 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 - **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için Yandex DNS, sağlayıcı adını göstermek için `ip-api.com` ve yalnızca sen başlatırsan hız testi için Cloudflare.
 - **Linux arayüzü** sadece `127.0.0.1` adresinden açılır; her istek kurulumda oluşturulan erişim anahtarıyla doğrulanır ve yabancı adreslerden gelen istekler reddedilir.
 - **Windows'ta** GoodbyeDPI dosyaları, yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
+- **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu ve bildirim izni ister.
 - **İndirme doğrulaması:** PowerShell kurulum komutu, indirdiği dosyanın SHA-256 özetini sürüm sayfasındaki değerle karşılaştırır; tutmazsa dosyayı çalıştırmaz.
 
 > [!WARNING]
@@ -344,6 +409,8 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 ```bash
 sh /opt/xrnet/uninstall.sh
 ```
+
+**Android:** Diğer uygulamalar gibi: XR Net simgesine basılı tut → **Kaldır**. Telefonda hiçbir ayar değişmediği için geri alınacak bir şey yoktur.
 
 <br />
 
@@ -416,6 +483,22 @@ cd XR-Net/linux
 python3 -m xrnet selftest
 sudo sh install.sh
 ```
+
+</details>
+
+<details>
+<summary><b>Android</b></summary>
+
+<br />
+
+JDK 17 ve Android SDK (platform 35) gerekir. İmza anahtarı repoda değildir; `XR_KEYSTORE_FILE`, `XR_KEYSTORE_PASSWORD`, `XR_KEY_ALIAS`, `XR_KEY_PASSWORD` ortam değişkenleri yoksa APK hata ayıklama anahtarıyla imzalanır.
+
+```bash
+cd XR-Net/android
+./gradlew assembleRelease
+```
+
+Paket işleme çekirdeği (`app/src/main/java/com/xyron/xrnet/core`) Android'e bağlı değildir; `tools/tunbridge.py` ile bir Linux makinede gerçek TUN cihazı üzerinden test edilebilir.
 
 </details>
 

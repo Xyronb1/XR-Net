@@ -94,6 +94,9 @@ class Prefs(ctx: Context) {
     var lastMethod: String?
         get() = p.getString("lastMethod", null)
         set(v) = p.edit().putString("lastMethod", v).apply()
+    var theme: String
+        get() = p.getString("theme", "system") ?: "system"
+        set(v) = p.edit().putString("theme", v).apply()
     var targets: String
         get() = p.getString("targets", DEFAULT_TARGETS) ?: DEFAULT_TARGETS
         set(v) = p.edit().putString("targets", v).apply()
@@ -142,6 +145,7 @@ class XrVpnService : VpnService() {
     private val hooks = object : NetHooks {
         override fun protect(s: Socket) = this@XrVpnService.protect(s)
         override fun protect(s: DatagramSocket) = this@XrVpnService.protect(s)
+        override fun canSetTtl() = Build.VERSION.SDK_INT >= 26
         override fun setTtl(s: Socket, ttl: Int): Boolean = try {
             // Os.setsockoptInt Android 8+; eskilerde "ters sira" yontemleri otomatik taramada atlanir
             if (Build.VERSION.SDK_INT >= 26) {
@@ -243,7 +247,7 @@ class XrVpnService : VpnService() {
                 }
                 updateStats(e)
                 waitFor(if (fails > 0 || offline || needScan) 5_000 else 45_000)
-                if (netChanged) { netChanged = false; XrState.log("Ağ değişti, kontrol ediliyor") }
+                if (netChanged) { netChanged = false; e.tcp.forgetSites(); XrState.log("Ağ değişti, kontrol ediliyor") }
             }
         } catch (_: InterruptedException) {
         }

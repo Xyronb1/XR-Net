@@ -11,6 +11,8 @@ interface NetHooks {
     fun protect(s: DatagramSocket): Boolean = true
     /** Soketin IP TTL'sini ayarlar; desteklenmiyorsa false ("ters sira" yontemi o zaman kullanilamaz). */
     fun setTtl(s: Socket, ttl: Int): Boolean = false
+    /** setTtl bu cihazda calisiyor mu (yeniden deneme listesine "ters sira" yontemlerini koymak icin). */
+    fun canSetTtl(): Boolean = false
     fun log(msg: String) {}
 }
 
@@ -20,6 +22,8 @@ interface NetHooks {
  *  split    : ilk paketi iki TCP parcasina boler: "1", "2", "sni" (site adinin basi), "midsni" (ortasi)
  *  disorder : ilk parca TTL=1 ile gider, yolda kaybolur; cekirdek onu sonra tekrar yollar,
  *             sunucu parcalari ters sirada alir (GoodbyeDPI --reverse-frag)
+ *  oob      : bolme noktasina TCP "acil" (URG) bayti eklenir. Sunucunun cekirdegi bu bayti veriden ayirir,
+ *             DPI ise akisa katar ve site adini okuyamaz (ByeDPI --oob / --disoob)
  */
 data class Method(
     val id: String,
@@ -27,10 +31,11 @@ data class Method(
     val tlsRec: Boolean = false,
     val split: String = "none",
     val disorder: Boolean = false,
+    val oob: Boolean = false,
     val httpTricks: Boolean = true,
 ) {
     val needsTtl get() = disorder
-    val touchesPackets get() = tlsRec || split != "none" || disorder
+    val touchesPackets get() = tlsRec || split != "none" || disorder || oob
 }
 
 object Desync {
@@ -40,10 +45,27 @@ object Desync {
         Method("tr-split", "Parçalama", split = "2"),
         Method("tr-dis", "Ters sıra", split = "1", disorder = true),
         Method("tr-rec", "Sadece TLS kaydı", tlsRec = true),
+        Method("tr-oob", "OOB", split = "sni", oob = true),
+        Method("tr-recoob", "Kayıt + OOB", tlsRec = true, split = "sni", oob = true),
+        Method("tr-disoob", "Ters sıra + OOB", split = "sni", disorder = true, oob = true),
         Method("dns-only", "Sadece DNS", httpTricks = false),
     )
 
     fun find(id: String?) = PROFILES.firstOrNull { it.id == id }
+
+    /** Bir baglanti acilmazsa sirayla denenecek yontemler (ByeDPI'in otomatik modu gibi). */
+    val RETRY_ORDER = listOf("tr-std", "tr-recoob", "tr-mix", "tr-oob", "tr-disoob", "tr-split", "tr-rec")
+
+    /** HTTP isteginin Host degeri (kucuk harf); yoksa null. */
+    fun httpHost(d: ByteArray): String? {
+        val i = findHost(d)
+        if (i < 0) return null
+        var vs = i + 5
+        while (vs < d.size && (d[vs] == ' '.code.toByte() || d[vs] == '\t'.code.toByte())) vs++
+        var ve = vs
+        while (ve < d.size && d[ve] != '\r'.code.toByte()) ve++
+        return if (ve > vs) String(d, vs, ve - vs, Charsets.US_ASCII).substringBefore(':').lowercase() else null
+    }
 
     /** ClientHello icindeki site adi ve verideki baslangic konumu; yoksa (null, -1). */
     fun parseSni(d: ByteArray, len: Int): Pair<String?, Int> {
@@ -147,12 +169,15 @@ object Desync {
         var ve = vs
         while (ve < d.size && d[ve] != '\r'.code.toByte()) ve++
         val pos = if (ve > vs) vs + maxOf(1, (ve - vs) / 2) else 0
-        sendParts(sock, out, d, pos, m.copy(disorder = false), hooks)
+        sendParts(sock, out, d, pos, m.copy(disorder = false, oob = false), hooks)
     }
 
     private fun sendParts(sock: Socket, out: OutputStream, data: ByteArray, pos: Int, m: Method, hooks: NetHooks) {
         try { sock.tcpNoDelay = true } catch (_: Exception) {}
-        if (pos <= 0 || pos >= data.size) { out.write(data); out.flush(); return }
+        if (pos <= 0 || pos >= data.size) {
+            if (m.oob && data.size > 1) { sendParts(sock, out, data, 1, m, hooks); return }
+            out.write(data); out.flush(); return
+        }
         if (m.disorder && hooks.setTtl(sock, 1)) {
             out.write(data, 0, pos); out.flush()
             Thread.sleep(12) // cekirdek parcayi aga versin, sonra TTL geri
@@ -160,6 +185,11 @@ object Desync {
         } else {
             out.write(data, 0, pos); out.flush()
             Thread.sleep(8) // ayri TCP parcasi olarak gitsin
+        }
+        if (m.oob) {
+            // tek baytlik URG parcasi: alici cekirdek akistan cikarir, DPI ise araya katar
+            sock.sendUrgentData('a'.code)
+            Thread.sleep(8)
         }
         out.write(data, pos, data.size - pos); out.flush()
     }

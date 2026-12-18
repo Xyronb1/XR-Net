@@ -39,6 +39,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,17 +64,32 @@ import com.xyron.xrnet.core.Desync
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private object C {
-    val bg = Color(0xFF0E0F1A)
-    val card = Color(0xFF181A2B)
-    val line = Color(0xFF2C3048)
-    val text = Color(0xFFF0F2FA)
-    val muted = Color(0xFF9AA0B8)
-    val green = Color(0xFF2EE59D)
-    val cyan = Color(0xFF1DD6E7)
-    val red = Color(0xFFFF5C7A)
-    val amber = Color(0xFFFFB547)
-}
+/** Renk paleti; koyu ve acik tema ayni yapiyi kullanir. */
+private class Palette(
+    val bg: Color, val card: Color, val line: Color, val text: Color, val muted: Color,
+    val green: Color, val cyan: Color, val red: Color, val amber: Color, val dark: Boolean,
+)
+
+private val DarkPalette = Palette(
+    bg = Color(0xFF0E0F1A), card = Color(0xFF181A2B), line = Color(0xFF2C3048), text = Color(0xFFF0F2FA),
+    muted = Color(0xFF9AA0B8), green = Color(0xFF2EE59D), cyan = Color(0xFF1DD6E7), red = Color(0xFFFF5C7A),
+    amber = Color(0xFFFFB547), dark = true,
+)
+
+private val LightPalette = Palette(
+    bg = Color(0xFFF4F5F9), card = Color(0xFFFFFFFF), line = Color(0xFFDCDFE9), text = Color(0xFF14151F),
+    muted = Color(0xFF5D6277), green = Color(0xFF0B9A5E), cyan = Color(0xFF0A8796), red = Color(0xFFD3365A),
+    amber = Color(0xFFA86A12), dark = false,
+)
+
+private val LocalPalette = staticCompositionLocalOf { DarkPalette }
+
+/** Gecerli tema renkleri (sadece @Composable icinden). */
+private val C: Palette
+    @Composable @ReadOnlyComposable get() = LocalPalette.current
+
+/** Tema secimi: "system", "dark", "light". Ekrandan degisince aninda uygulanir. */
+private object ThemeChoice { var value by mutableStateOf("system") }
 
 class MainActivity : ComponentActivity() {
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -79,9 +101,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         XrState.init(this)
-        window.statusBarColor = android.graphics.Color.parseColor("#0E0F1A")
-        window.navigationBarColor = android.graphics.Color.parseColor("#0E0F1A")
-        setContent { App(onToggle = ::toggle, onAddTile = ::addTile) }
+        ThemeChoice.value = Prefs(this).theme
+        setContent {
+            val dark = when (ThemeChoice.value) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+            val p = if (dark) DarkPalette else LightPalette
+            SideEffect { applySystemBars(p) }
+            CompositionLocalProvider(LocalPalette provides p) { App(onToggle = ::toggle, onAddTile = ::addTile) }
+        }
         // Hizli ayarlar dugmesinden "ac" ile gelindiyse (izin gerekiyordu) hemen baslat
         if (savedInstanceState == null) handleAutostart(intent)
     }
@@ -89,6 +115,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleAutostart(intent)
+    }
+
+    /** Durum/gezinme cubugu rengi ve simge rengi (acik temada koyu simgeler). */
+    private fun applySystemBars(p: Palette) {
+        val argb = p.bg.toArgb()
+        window.statusBarColor = argb
+        window.navigationBarColor = argb
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        c.isAppearanceLightStatusBars = !p.dark
+        c.isAppearanceLightNavigationBars = !p.dark
     }
 
     private fun handleAutostart(i: Intent?) {
@@ -275,7 +311,25 @@ private fun AccessScreen(onToggle: () -> Unit, onAddTile: ((String) -> Unit) -> 
             ),
         )
         Text("Bağlantı testi bu sitelerle yapılır; virgülle ayır.", color = C.muted, fontSize = 12.sp,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 24.dp))
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+
+        Spacer(Modifier.height(18.dp))
+        Text("GÖRÜNÜM", color = C.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.card)
+                .border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(4.dp),
+        ) {
+            for ((id, name) in listOf("system" to "Sistem", "dark" to "Koyu", "light" to "Açık")) {
+                val sel = ThemeChoice.value == id
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (sel) C.line else Color.Transparent)
+                        .clickable { ThemeChoice.value = id; prefs.theme = id }.padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(name, color = if (sel) C.text else C.muted, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -391,4 +445,4 @@ private fun Stat(label: String, value: String) {
 
 private fun mb(b: Long) = if (b < 1_000_000) "${b / 1000} KB" else String.format(Locale.US, "%.1f MB", b / 1e6)
 
-private object BuildConfigVersion { const val NAME = "1.1.1" }
+private object BuildConfigVersion { const val NAME = "1.2.0" }

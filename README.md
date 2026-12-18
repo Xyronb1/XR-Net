@@ -277,8 +277,11 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
 | Başka siteler de denensin | **Açılmayan siteler** kutusuna yaz (virgülle ayır) |
 | Yöntemi elle seç | **Yöntem** listesinden seç; varsayılan **Otomatik** çalışanı kendisi bulur |
+| Koyu / açık tema | **Görünüm**: Sistem, Koyu ya da Açık |
 | Hızını ölç | **Hız testi** sekmesi → **HIZ TESTİ** (ping, jitter, indirme, yükleme) |
 | Ne olduğunu gör | **Günlük** sekmesi |
+
+**Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında ByeDPI'daki **OOB** (TCP acil baytı) teknikleri de var.
 
 Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Bildirim çubuğundaki anahtar simgesi bundan kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
 

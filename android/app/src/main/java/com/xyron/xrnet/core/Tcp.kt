@@ -31,6 +31,30 @@ class TcpStack(
     private val method: () -> Method,
 ) {
     private val conns = ConcurrentHashMap<Long, Conn>()
+    /** Hangi sitede hangi yontem calisti (bir sonraki baglanti dogrudan onunla baslar). */
+    private val siteMethods = ConcurrentHashMap<String, Method>()
+    val retried = AtomicLong()
+
+    fun forgetSites() = siteMethods.clear()
+
+    /** Ilk paket icin denenecek yontem sirasi: siteye ozel hatirlanan, genel yontem, sonra ByeDPI tarzi liste. */
+    private fun attemptPlan(host: String?): List<Method> {
+        val base = method()
+        val list = LinkedHashSet<Method>()
+        host?.let { siteMethods[it] }?.let { list.add(it) }
+        list.add(base)
+        for (id in Desync.RETRY_ORDER) {
+            val m = Desync.find(id) ?: continue
+            if (!m.needsTtl || hooks.canSetTtl()) list.add(m)
+        }
+        return list.take(MAX_ATTEMPTS)
+    }
+
+    private fun remember(host: String?, m: Method) {
+        if (host == null) return
+        if (siteMethods.size > 4000) siteMethods.clear()
+        siteMethods[host] = m
+    }
     val bytesUp = AtomicLong()
     val bytesDown = AtomicLong()
     val active get() = conns.size
@@ -69,6 +93,8 @@ class TcpStack(
         for (c in conns.values) c.abort(false)
         conns.clear()
     }
+
+    private class Exchange(val sock: Socket, val out: OutputStream, val resp: ByteArray, val n: Int)
 
     private class Seg(val seq: Int, val data: ByteArray, val fin: Boolean) {
         var sentAt = System.currentTimeMillis()
@@ -132,14 +158,23 @@ class TcpStack(
             pool.execute { connect() }
         }
 
-        private fun connect() {
+        /** Hedefe korunmus yeni soket; baglanamazsa null. */
+        private fun openSocket(): Socket? {
             val s = Socket()
-            try {
+            return try {
                 hooks.protect(s)
                 s.tcpNoDelay = true
                 s.connect(InetSocketAddress(InetAddress.getByAddress(Ip.ipBytes(dst)), dstPort), CONNECT_TIMEOUT)
+                s
             } catch (e: Exception) {
                 try { s.close() } catch (_: Exception) {}
+                null
+            }
+        }
+
+        private fun connect() {
+            val s = openSocket()
+            if (s == null) {
                 lk.withLock {
                     if (!closed) toTun(Build.tcp(dst, dstPort, src, srcPort, 0, rcvNxt, TcpHeader.RST or TcpHeader.ACK, 0))
                 }
@@ -157,8 +192,11 @@ class TcpStack(
             }
             if (sendSynAck) {
                 try {
-                    val input = s.getInputStream()
-                    pool.execute { readLoop(input) }
+                    // 443/80'de okuyucu, ilk istek-cevap (gerekirse yeniden deneme) bittikten sonra baslar
+                    if (!retryable()) {
+                        val input = s.getInputStream()
+                        pool.execute { readLoop(input, null, 0) }
+                    }
                     pool.execute { writeLoop(s) }
                 } catch (e: Exception) {
                     abort(true)
@@ -234,35 +272,17 @@ class TcpStack(
         }
 
         /** Sunucu -> uygulama. */
-        private fun readLoop(input: InputStream) {
-            val buf = ByteArray(16384)
+        private fun retryable() = dstPort == 443 || dstPort == 80
+
+        private fun readLoop(input: InputStream, prefix: ByteArray?, prefixLen: Int) {
             try {
                 lk.withLock { while (!established && !closed) cond.await(200, TimeUnit.MILLISECONDS) }
+                if (prefix != null && prefixLen > 0) deliver(prefix, prefixLen)
+                val buf = ByteArray(16384)
                 while (!closed) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    bytesDown.addAndGet(n.toLong())
-                    var off = 0
-                    while (off < n) {
-                        lk.withLock {
-                            while (!closed) {
-                                val inflight = sndNxt - sndUna
-                                val room = minOf(appWnd, MAX_INFLIGHT) - inflight
-                                if (room > 0) break
-                                cond.await(200, TimeUnit.MILLISECONDS)
-                            }
-                            if (closed) return
-                            val room = minOf(appWnd, MAX_INFLIGHT) - (sndNxt - sndUna)
-                            val chunk = minOf(mss, n - off, maxOf(1, room))
-                            val data = buf.copyOfRange(off, off + chunk)
-                            val seg = Seg(sndNxt, data, false)
-                            segs.addLast(seg)
-                            send(TcpHeader.ACK or TcpHeader.PSH, sndNxt, data, 0, chunk)
-                            sndNxt += chunk
-                            off += chunk
-                            lastActivity = System.currentTimeMillis()
-                        }
-                    }
+                    deliver(buf, n)
                 }
                 // sunucu kapatti: uygulamaya FIN
                 lk.withLock {
@@ -279,39 +299,78 @@ class TcpStack(
             }
         }
 
+        /** Sunucudan gelen veriyi uygulamanin penceresine uyarak tunele yazar. */
+        private fun deliver(buf: ByteArray, n: Int) {
+            bytesDown.addAndGet(n.toLong())
+            var off = 0
+            while (off < n) {
+                lk.withLock {
+                    while (!closed) {
+                        val inflight = sndNxt - sndUna
+                        val room = minOf(appWnd, MAX_INFLIGHT) - inflight
+                        if (room > 0) break
+                        cond.await(200, TimeUnit.MILLISECONDS)
+                    }
+                    if (closed) throw InterruptedException()
+                    val room = minOf(appWnd, MAX_INFLIGHT) - (sndNxt - sndUna)
+                    val chunk = minOf(mss, n - off, maxOf(1, room))
+                    val data = buf.copyOfRange(off, off + chunk)
+                    val seg = Seg(sndNxt, data, false)
+                    segs.addLast(seg)
+                    send(TcpHeader.ACK or TcpHeader.PSH, sndNxt, data, 0, chunk)
+                    sndNxt += chunk
+                    off += chunk
+                    lastActivity = System.currentTimeMillis()
+                }
+            }
+        }
+
         /** Uygulama -> sunucu. Ilk veri secili yontemle bolunerek gider. */
-        private fun writeLoop(s: Socket) {
-            val o = out ?: return
+        private fun writeLoop(s0: Socket) {
+            var s = s0
+            var o = out ?: return
+            var readerStarted = !retryable()
+            fun startReader(prefix: ByteArray?, n: Int) {
+                if (readerStarted) return
+                readerStarted = true
+                val input = s.getInputStream()
+                pool.execute { readLoop(input, prefix, n) }
+            }
             var first = true
             try {
                 while (!closed) {
-                    var d = up.poll(30, TimeUnit.SECONDS) ?: continue
-                    if (d === EOF) { upFinished(s); break }
+                    // Okuyucu henuz baslamadiysa uzun bekleme: once sunucunun konustugu protokoller takilmasin
+                    val d0 = up.poll(if (readerStarted) 30L else 2L, TimeUnit.SECONDS)
+                    if (d0 == null) { startReader(null, 0); continue }
+                    if (d0 === EOF) { startReader(null, 0); upFinished(s); break }
+                    var d: ByteArray = d0
                     var taken = d.size
                     if (first) {
                         first = false
-                        val m = method()
-                        if (dstPort == 443 && d.isNotEmpty() && Ip.u8(d, 0) == 0x16 && m.touchesPackets) {
-                            // ClientHello birden cok parcada gelebilir: kayit tamamlanana kadar topla
+                        val tls = dstPort == 443 && d.isNotEmpty() && Ip.u8(d, 0) == 0x16
+                        val http = dstPort == 80 && looksHttp(d)
+                        if (tls || http) {
                             var eofAfter = false
-                            while (!Desync.tlsRecordComplete(d, d.size) && d.size < 65536) {
-                                val more = up.poll(300, TimeUnit.MILLISECONDS) ?: break
-                                if (more === EOF) { eofAfter = true; break }
-                                d += more
-                                taken += more.size
+                            if (tls) {
+                                // ClientHello birden cok parcada gelebilir: kayit tamamlanana kadar topla
+                                while (!Desync.tlsRecordComplete(d, d.size) && d.size < 65536) {
+                                    val more = up.poll(300, TimeUnit.MILLISECONDS) ?: break
+                                    if (more === EOF) { eofAfter = true; break }
+                                    d += more
+                                    taken += more.size
+                                }
                             }
-                            Desync.sendTls(s, o, d, m, hooks)
+                            val ex = firstExchange(s, o, d, tls)
                             upPending.addAndGet(-taken)
                             windowUpdate()
+                            if (ex == null) { abort(true); return }
+                            s = ex.sock
+                            o = ex.out
+                            startReader(ex.resp, ex.n)
                             if (eofAfter) { upFinished(s); break }
                             continue
                         }
-                        if (dstPort == 80 && m.httpTricks && looksHttp(d)) {
-                            Desync.sendHttp(s, o, d, m, hooks)
-                            upPending.addAndGet(-taken)
-                            windowUpdate()
-                            continue
-                        }
+                        startReader(null, 0)
                     }
                     o.write(d)
                     // kuyrukta bekleyenleri de toplayip tek seferde yaz
@@ -330,6 +389,53 @@ class TcpStack(
             } catch (_: Exception) {
                 abort(true)
             }
+        }
+
+        /**
+         * Ilk istegi (ClientHello / HTTP) yontemle yollar ve sunucunun ilk cevabini bekler. Baglanti sifirlanir,
+         * kapanir ya da cevap gelmezse (DPI engeli) ayni hedefe yeni soketle sonraki yontemi dener.
+         * Basarili yontem site icin hatirlanir. Hepsi basarisizsa null.
+         */
+        private fun firstExchange(s0: Socket, o0: OutputStream, d: ByteArray, tls: Boolean): Exchange? {
+            val host = if (tls) Desync.parseSni(d, d.size).first else Desync.httpHost(d)
+            val plan = attemptPlan(host)
+            var s = s0
+            var o = o0
+            val buf = ByteArray(16384)
+            for ((i, m) in plan.withIndex()) {
+                if (closed) return null
+                if (i > 0) {
+                    try { s.close() } catch (_: Exception) {}
+                    val ns = openSocket() ?: return null
+                    val no = try { ns.getOutputStream() } catch (_: Exception) { ns.close(); return null }
+                    lk.withLock {
+                        if (closed) { try { ns.close() } catch (_: Exception) {}; return null }
+                        sock = ns
+                        out = no
+                    }
+                    s = ns
+                    o = no
+                    retried.incrementAndGet()
+                }
+                try {
+                    if (tls) Desync.sendTls(s, o, d, m, hooks) else Desync.sendHttp(s, o, d, m, hooks)
+                    val last = i == plan.lastIndex
+                    s.soTimeout = if (last) LAST_TIMEOUT else if (tls) TLS_TIMEOUT else HTTP_TIMEOUT
+                    val n = s.getInputStream().read(buf)
+                    // TLS uyarisi (0x15): sunucu bolunmus/bozulmus istegi kabul etmedi ya da araya girildi -> sonraki yontem
+                    val alert = tls && n > 0 && Ip.u8(buf, 0) == 0x15
+                    if (n > 0 && (!alert || last)) {
+                        s.soTimeout = 0
+                        if (i > 0) hooks.log("${host ?: Ip.ipStr(dst)}: ${m.name} ile açıldı (${i + 1}. deneme)")
+                        if (i > 0) remember(host, m)
+                        return Exchange(s, o, buf, n)
+                    }
+                } catch (_: java.net.SocketTimeoutException) {
+                } catch (_: java.io.IOException) {
+                }
+            }
+            hooks.log("${host ?: Ip.ipStr(dst)}: hiçbir yöntemle açılamadı")
+            return null
         }
 
         /** Uygulama yazmayi bitirdi: sunucuya FIN, sunucu da bitirdiyse baglantiyi kapat. */
@@ -406,6 +512,10 @@ class TcpStack(
         private const val MAX_INFLIGHT = 1024 * 1024
         private const val CONNECT_TIMEOUT = 10_000
         private const val IDLE_LIMIT = 15 * 60_000L
+        private const val MAX_ATTEMPTS = 4
+        private const val TLS_TIMEOUT = 4_000
+        private const val HTTP_TIMEOUT = 8_000
+        private const val LAST_TIMEOUT = 15_000
 
         private val HTTP_METHODS = listOf("GET ", "POST", "HEAD", "PUT ", "DELE", "OPTI", "PATC", "CONN")
         fun looksHttp(d: ByteArray) = d.size >= 4 && String(d, 0, 4, Charsets.US_ASCII) in HTTP_METHODS

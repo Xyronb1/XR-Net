@@ -283,7 +283,7 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 
 **Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında ByeDPI'daki **OOB** (TCP acil baytı) teknikleri de var.
 
-Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Bildirim çubuğundaki anahtar simgesi bundan kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
+Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Yapı ByeDPI'ın Android sürümüyle aynıdır: VPN'e gelen paketleri [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) uygulamanın içindeki yerel proxy'ye taşır, bağlantıları telefonun kendi TCP'si kurar; XR Net sadece ilk paketin şeklini değiştirir. Bildirim çubuğundaki anahtar simgesi VPN'den kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
 
 <br />
 
@@ -496,14 +496,15 @@ sudo sh install.sh
 
 <br />
 
-JDK 17 ve Android SDK (platform 35) gerekir. İmza anahtarı repoda değildir; `XR_KEYSTORE_FILE`, `XR_KEYSTORE_PASSWORD`, `XR_KEY_ALIAS`, `XR_KEY_PASSWORD` ortam değişkenleri yoksa APK hata ayıklama anahtarıyla imzalanır.
+JDK 17, Android SDK (platform 35) ve NDK 28.2 gerekir. hev-socks5-tunnel git alt modülü olarak gelir, depoyu `--recursive` ile klonla. İmza anahtarı repoda değildir; `XR_KEYSTORE_FILE`, `XR_KEYSTORE_PASSWORD`, `XR_KEY_ALIAS`, `XR_KEY_PASSWORD` ortam değişkenleri yoksa APK hata ayıklama anahtarıyla imzalanır.
 
 ```bash
+git clone --recursive https://github.com/Xyronb1/XR-Net.git
 cd XR-Net/android
 ./gradlew assembleRelease
 ```
 
-Paket işleme çekirdeği (`app/src/main/java/com/xyron/xrnet/core`) Android'e bağlı değildir; `tools/tunbridge.py` ile bir Linux makinede gerçek TUN cihazı üzerinden test edilebilir.
+Proxy ve yöntem çekirdeği (`app/src/main/java/com/xyron/xrnet/core`) Android'e bağlı değildir; `tools/linux-chain-test.sh` ile bir Linux makinede gerçek TUN cihazı ve hev-socks5-tunnel üzerinden test edilebilir.
 
 </details>
 
@@ -525,6 +526,8 @@ python tools/readme-art/render.py
 ## ✦ Teşekkür ve lisans
 
 XR Net'in Windows sürümü, paket işleme için [ValdikSS/GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) (Apache 2.0) ve [basil00/WinDivert](https://github.com/basil00/WinDivert) (LGPL 3.0 / GPL 2.0) projelerinin resmi derlemelerini kullanır; lisans metinleri [`vendor/gdpi/licenses`](vendor/gdpi/licenses) klasöründedir. Linux sürümündeki yöntemler bu projelerden esinlenerek sıfırdan yazılmıştır.
+
+Android sürümü, VPN paketlerini taşımak için [heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) (MIT, Copyright (c) 2022 hev) kullanır; kaynaktan derlenir, lisans metni alt modüldeki `LICENSE` dosyasındadır. Uygulamanın yapısı [ByeDPI Android](https://github.com/dovecoteescapee/ByeDPIAndroid)'den esinlenmiştir; kodu alınmamıştır.
 
 XR Net'in kendi kodu [Apache 2.0 lisansı](LICENSE) ile dağıtılır.
 

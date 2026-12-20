@@ -14,8 +14,8 @@ android {
         applicationId = "com.xyron.xrnet"
         minSdk = 21
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "2.0.0"
         resourceConfigurations += listOf("tr")
     }
 
@@ -46,8 +46,27 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // VPN paketlerini SOCKS'a tasiyan hev-socks5-tunnel kaynaktan derlenir (git submodule: src/main/jni).
+    // externalNativeBuild yerine elle ndk-build: proje yolundaki bosluk ("XR Net") ndk-build'i bozuyor, goreli yol bozmaz.
+    ndkVersion = "28.2.13676358"
+    sourceSets["main"].jniLibs.srcDir("build/ndk/libs")
+
     buildFeatures { compose = true }
 }
+
+val ndkBuild by tasks.registering(Exec::class) {
+    val ndkDir = android.ndkDirectory
+    val script = if (System.getProperty("os.name").startsWith("Windows")) "ndk-build.cmd" else "ndk-build"
+    workingDir = projectDir
+    inputs.dir("src/main/jni")
+    outputs.dir("build/ndk/libs")
+    commandLine(
+        File(ndkDir, script).path,
+        "NDK_PROJECT_PATH=.", "APP_BUILD_SCRIPT=src/main/jni/Android.mk", "NDK_APPLICATION_MK=src/main/jni/Application.mk",
+        "NDK_OUT=build/ndk/obj", "NDK_LIBS_OUT=build/ndk/libs", "-j8",
+    )
+}
+tasks.named("preBuild") { dependsOn(ndkBuild) }
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }

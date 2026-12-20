@@ -1,0 +1,7 @@
+APP_OPTIM := release
+APP_PLATFORM := android-21
+APP_ABI := armeabi-v7a arm64-v8a x86 x86_64
+# JNI metotlari com.xyron.xrnet.core.TProxyService sinifina kaydedilir
+APP_CFLAGS := -O3 -DPKGNAME=com/xyron/xrnet/core -DCLSNAME=TProxyService
+APP_SUPPORT_FLEXIBLE_PAGE_SIZES := true
+NDK_TOOLCHAIN_VERSION := clang

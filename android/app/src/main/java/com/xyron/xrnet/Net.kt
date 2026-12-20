@@ -16,87 +16,12 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.math.abs
 
-/** Bir sitenin erisim testi sonucu. */
-data class ProbeResult(val host: String, val ok: Boolean, val detail: String)
-
-/**
- * Erisim testi: DNS + TCP 443 + TLS el sikismasi (sertifika ve alan adi dogrulamali). Sayfa indirilmez.
- * VPN aciksa uygulamanin kendi soketi de tunelden gecer, yani test motorun gercek davranisini olcer.
- */
-object Prober {
-    const val CONTROL = "www.google.com"
-
-    fun probe(host: String, timeoutMs: Int = 4000): ProbeResult {
-        var stage = "DNS"
-        try {
-            val ip = InetAddress.getAllByName(host).firstOrNull { it.address.size == 4 }
-                ?: return ProbeResult(host, false, "DNS boş")
-            if (isBogus(ip.address)) return ProbeResult(host, false, "DNS engeli")
-            stage = "Bağlantı"
-            Socket().use { raw ->
-                raw.connect(InetSocketAddress(ip, 443), timeoutMs)
-                raw.soTimeout = timeoutMs
-                stage = "TLS"
-                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 443, true) as SSLSocket
-                ssl.use {
-                    it.soTimeout = timeoutMs
-                    it.startHandshake()
-                    if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, it.session))
-                        return ProbeResult(host, false, "sahte sertifika")
-                }
-            }
-            return ProbeResult(host, true, "açık")
-        } catch (e: javax.net.ssl.SSLHandshakeException) {
-            return ProbeResult(host, false, "TLS reddedildi")
-        } catch (e: java.net.SocketTimeoutException) {
-            return ProbeResult(host, false, "$stage zaman aşımı")
-        } catch (e: java.net.UnknownHostException) {
-            return ProbeResult(host, false, "DNS çözülemedi")
-        } catch (e: IOException) {
-            return ProbeResult(host, false, "$stage kesildi")
-        }
-    }
-
-    /** Siteleri paralel dener (toplam en fazla ~timeout). */
-    fun probeAll(hosts: List<String>, timeoutMs: Int = 4000): List<ProbeResult> {
-        val ex = Executors.newFixedThreadPool(hosts.size.coerceAtLeast(1))
-        try {
-            val fs = hosts.map { h -> ex.submit(Callable { probe(h, timeoutMs) }) }
-            return hosts.mapIndexed { i, h ->
-                try { fs[i].get(timeoutMs * 2L + 1000, TimeUnit.MILLISECONDS) } catch (_: Exception) { ProbeResult(h, false, "zaman aşımı") }
-            }
-        } finally {
-            ex.shutdownNow()
-        }
-    }
-
-    private fun isBogus(a: ByteArray): Boolean {
-        val b0 = a[0].toInt() and 255
-        val b1 = a[1].toInt() and 255
-        return b0 == 0 || b0 == 127 || b0 == 10 || (b0 == 192 && b1 == 168) || (b0 == 172 && b1 in 16..31) || (b0 == 169 && b1 == 254)
-    }
-
-    /** "discord.com, roblox.com" gibi listeyi temiz alan adlarina cevirir. */
-    fun parseHosts(raw: String, max: Int = 6): List<String> {
-        val out = ArrayList<String>()
-        for (part in raw.split(',', ';', ' ', '\n', '\t')) {
-            var h = part.trim().lowercase()
-            h = h.substringAfter("://")
-            h = h.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':').trim('.')
-            val ok = h.length in 3..253 && '.' in h && h.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }
-            if (ok && h !in out) out.add(h)
-            if (out.size >= max) break
-        }
-        return out
-    }
-}
-
 /** Hiz testi sonucu (Mbps, ms). -1 = olculemedi. */
 data class SpeedResult(val pingMs: Int = -1, val jitterMs: Int = -1, val downMbps: Double = -1.0, val upMbps: Double = -1.0)
 
 /**
  * Hiz testi: ping (Cloudflare'e TCP baglanti suresi), indirme ve yukleme (speed.cloudflare.com, 4 paralel akis).
- * Windows surumuyle ayni sunucular. XR Net aciksa olcum tunelden gecer.
+ * Windows surumuyle ayni sunucular. Uygulama kendi VPN'inin disinda kalir; olcum hattin kendisini gosterir.
  */
 class SpeedTest(private val onProgress: (phase: String, value: Double) -> Unit) {
     private val cancelled = AtomicBoolean(false)

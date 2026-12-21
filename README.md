@@ -285,6 +285,8 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 
 Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Yapı ByeDPI'ın Android sürümüyle aynıdır: VPN'e gelen paketleri [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) uygulamanın içindeki yerel proxy'ye taşır, bağlantıları telefonun kendi TCP'si kurar; XR Net sadece ilk paketin şeklini değiştirir. Bildirim çubuğundaki anahtar simgesi VPN'den kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
 
+Uygulamanın kendisi de tünelin içindedir: hız testi ve site kontrolü telefondaki diğer uygulamalarla aynı yoldan geçer, yani gördüğün hız gerçek kullanım hızıdır. XR Net 30 saniyede bir interneti tünelin içinden dener. Tünelden hiçbir yer açılmıyor ama hat çalışıyorsa tüneli bir kez yeniden kurar; yine olmazsa VPN'i kapatıp bildirim gösterir, telefonun interneti kesik kalmaz. Ne olduğu **Günlük** sekmesinde yazar (tünelden geçen paket, bağlantı ve DNS sayıları dahil).
+
 <br />
 
 ## ✦ Hızlandırma ayarları

@@ -18,7 +18,7 @@ fun main(args: Array<String>) {
     srv.start(port)
     System.err.println("socks basladi: ${m.id} 127.0.0.1:${srv.port}")
     if (args.getOrNull(2) == "probe") {
-        val p = Prober(srv.port, "xr", "xr") { _, _ -> true }
+        val p = Prober({ _, _ -> true }, Prober.socks(srv.port, "xr", "xr"))
         for (r in p.probeAll(args.drop(3))) {
             println("${r.host} ${if (r.ok) "ACIK" else "KAPALI"} ${r.detail} yontem=${srv.siteMethod(r.host)?.id ?: m.id}")
         }

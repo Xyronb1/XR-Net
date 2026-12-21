@@ -66,7 +66,14 @@ class SocksServer(
     val bytesUp = AtomicLong()
     val bytesDown = AtomicLong()
     val retried = AtomicLong()
+    /** Teshis sayaclari (Gunluk'te gosterilir): hev'den gelen TCP/UDP oturumlari, DNS cevaplari. */
+    val tcpSessions = AtomicLong()
+    val udpSessions = AtomicLong()
+    val dnsOk = AtomicLong()
+    val dnsFail = AtomicLong()
     private val activeConns = AtomicInteger()
+    private val udpProtectWarned = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val tcpProtectWarned = java.util.concurrent.atomic.AtomicBoolean(false)
     val active: Int get() = activeConns.get()
 
     fun start(bindPort: Int = 0) {
@@ -183,7 +190,7 @@ class SocksServer(
     private fun openSocket(target: InetSocketAddress): Socket? {
         val s = Socket()
         return try {
-            hooks.protect(s)
+            if (!hooks.protect(s)) throw IOException("protect")
             s.connect(target, CONNECT_TIMEOUT)
             s
         } catch (_: Exception) {
@@ -203,14 +210,16 @@ class SocksServer(
         open.add(s)
         try {
             if (!running) throw IOException("durduruldu")
-            hooks.protect(s)
+            if (!hooks.protect(s)) throw IOException("protect")
             s.connect(target, CONNECT_TIMEOUT)
         } catch (e: Exception) {
             closeQuietly(s); open.remove(s)
+            if (e.message == "protect" && tcpProtectWarned.compareAndSet(false, true)) hooks.log("TCP soketi tünel dışına alınamadı")
             reply(cout, if (e is ConnectException) 5 else 4)
             return
         }
         reply(cout, 0)
+        tcpSessions.incrementAndGet()
         activeConns.incrementAndGet()
         try {
             relay(c, cin, cout, s, target)
@@ -402,6 +411,7 @@ class SocksServer(
             relay.configureBlocking(false)
             udpRegister(relay, a)
             reply(cout, 0, LOOPBACK, relay.socket().localPort)
+            udpSessions.incrementAndGet()
             c.soTimeout = 1000
             while (running) {
                 try {
@@ -472,7 +482,9 @@ class SocksServer(
                 a.dnsPending.incrementAndGet()
                 pool.execute {
                     try {
-                        val ans = dns.resolve(q, q.size) ?: return@execute
+                        val ans = dns.resolve(q, q.size)
+                        if (ans == null) { dnsFail.incrementAndGet(); return@execute }
+                        dnsOk.incrementAndGet()
                         a.relay.send(ByteBuffer.wrap(wrap(addr, 53, ans, 0, ans.size)), src)
                     } catch (_: Exception) {
                     } finally {
@@ -488,16 +500,18 @@ class SocksServer(
                 if (a.closed) return
                 val ch = DatagramChannel.open()
                 try {
-                    hooks.protect(ch.socket())
+                    // Tunel disina alinamayan soketle gonderilmez (paket tunele geri girer); bu paket dusurulur
+                    if (!hooks.protect(ch.socket())) throw IOException("protect")
                     ch.configureBlocking(false)
                     ch.register(udpSel, SelectionKey.OP_READ, a)
-                } catch (e: Exception) {
+                    a.ext = ch
+                    ch
+                } catch (e: Exception) { // ClosedSelectorException (durdurma sirasinda) dahil
                     closeQuietly(ch)
-                    throw e
+                    if (e.message == "protect" && udpProtectWarned.compareAndSet(false, true)) hooks.log("UDP soketi tünel dışına alınamadı: ${e.message}")
+                    null
                 }
-                a.ext = ch
-                ch
-            }
+            } ?: continue
             try { ext.send(ByteBuffer.wrap(arr, dataOff, len - dataOff), InetSocketAddress(addr, port)) } catch (_: IOException) {}
         }
     }

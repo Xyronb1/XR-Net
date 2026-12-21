@@ -445,4 +445,4 @@ private fun Stat(label: String, value: String) {
 
 private fun mb(b: Long) = if (b < 1_000_000) "${b / 1000} KB" else String.format(Locale.US, "%.1f MB", b / 1e6)
 
-private object BuildConfigVersion { const val NAME = "2.0.0" }
+private object BuildConfigVersion { const val NAME = "2.1.0" }

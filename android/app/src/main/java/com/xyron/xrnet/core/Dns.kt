@@ -54,7 +54,7 @@ class DnsForwarder(private val hooks: NetHooks) {
     private fun ask(server: InetSocketAddress, q: ByteArray, len: Int, timeoutMs: Int): ByteArray? {
         try {
             DatagramSocket().use { s ->
-                hooks.protect(s)
+                if (!hooks.protect(s)) return null
                 s.soTimeout = timeoutMs
                 s.send(DatagramPacket(q, 0, len, server))
                 val buf = ByteArray(4096)

@@ -20,8 +20,9 @@ import kotlin.math.abs
 data class SpeedResult(val pingMs: Int = -1, val jitterMs: Int = -1, val downMbps: Double = -1.0, val upMbps: Double = -1.0)
 
 /**
- * Hiz testi: ping (Cloudflare'e TCP baglanti suresi), indirme ve yukleme (speed.cloudflare.com, 4 paralel akis).
- * Windows surumuyle ayni sunucular. Uygulama kendi VPN'inin disinda kalir; olcum hattin kendisini gosterir.
+ * Hiz testi: ping, indirme ve yukleme (speed.cloudflare.com, 4 paralel akis). Windows surumuyle ayni sunucular.
+ * XR Net aciksa olcum diger uygulamalarla ayni yoldan, tunelin icinden gecer (gercek kullanim hizi);
+ * kapaliysa hattin kendisini olcer.
  */
 class SpeedTest(private val onProgress: (phase: String, value: Double) -> Unit) {
     private val cancelled = AtomicBoolean(false)
@@ -37,22 +38,26 @@ class SpeedTest(private val onProgress: (phase: String, value: Double) -> Unit) 
         return SpeedResult(ping, jitter, down, up)
     }
 
+    /**
+     * Ping: ayni (acik tutulan) HTTPS baglantisinda bos istek -> ilk bayt suresi. TCP baglanti suresi olculmez:
+     * VPN'de baglanti telefonun icinde aninda kurulur, gercek gidis-donusu gostermez.
+     */
     private fun ping(): Pair<Int, Int> {
         val times = ArrayList<Long>()
-        val addr = InetSocketAddress("1.1.1.1", 443)
-        repeat(6) {
+        repeat(8) {
             if (cancelled.get()) return@repeat
             try {
-                Socket().use { s ->
-                    val t0 = System.nanoTime()
-                    s.connect(addr, 3000)
-                    times.add((System.nanoTime() - t0) / 1_000_000)
-                }
+                val c = URL("https://speed.cloudflare.com/__down?bytes=0").openConnection() as HttpURLConnection
+                c.connectTimeout = 5000; c.readTimeout = 5000
+                c.setRequestProperty("User-Agent", "XRNet")
+                val t0 = System.nanoTime()
+                c.inputStream.use { s -> while (s.read() >= 0) {} } // tamamen oku: baglanti tekrar kullanilsin
+                times.add((System.nanoTime() - t0) / 1_000_000)
             } catch (_: IOException) {
             }
         }
-        if (times.size < 2) return -1 to -1
-        val use = times.drop(1) // ilki DNS/yol isinmasi
+        if (times.size < 4) return -1 to -1
+        val use = times.drop(2) // ilk ikisi DNS + TCP + TLS kurulumu
         val avg = use.average()
         val jit = use.zipWithNext { a, b -> abs(a - b) }.average()
         onProgress("ping", avg)

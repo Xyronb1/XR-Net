@@ -115,6 +115,7 @@ class XrVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var socks: SocksServer? = null
     private var tproxy: TProxyService? = null
+    private var tunnelCfg: File? = null
     @Volatile private var control: Thread? = null
     @Volatile private var running = false
     @Volatile private var method: Method = Desync.PROFILES[0]
@@ -148,8 +149,14 @@ class XrVpnService : VpnService() {
     }
 
     private val hooks = object : NetHooks {
-        // Uygulama zaten VPN disinda; protect sadece ek guvence, basarisiz olursa sorun degil
-        override fun protect(s: Socket) = try { this@XrVpnService.protect(s) } catch (_: Exception) { false }
+        // Proxy'nin disari giden her soketi tunelin disina alinir (yoksa trafik tekrar tunele girer, dongu olur).
+        // Android'de bos Socket()'in dosya tanimlayicisi ilk ayarda olusur; ayar yapilmadan protect basarisiz olur.
+        override fun protect(s: Socket) = try {
+            s.tcpNoDelay = true
+            this@XrVpnService.protect(s)
+        } catch (_: Exception) {
+            false
+        }
         override fun protect(s: DatagramSocket) = try { this@XrVpnService.protect(s) } catch (_: Exception) { false }
         override fun canSetTtl() = Build.VERSION.SDK_INT >= 26
         override fun setTtl(s: Socket, ttl: Int): Boolean = try {
@@ -175,7 +182,7 @@ class XrVpnService : VpnService() {
         // Yerel proxy'ye sadece hev baglanabilsin: her acilista rastgele kullanici adi/sifre
         val user = randomToken()
         val pass = randomToken()
-        val srv = SocksServer(hooks, { method }, user, pass, DNS_IP)
+        val srv = SocksServer(hooks, { method }, user, pass)
         try {
             srv.start()
         } catch (e: Exception) {
@@ -194,7 +201,8 @@ class XrVpnService : VpnService() {
                     try { addAddress("fd00:7872::2", 128); addRoute("::", 0) } catch (_: Exception) {}
                 }
                 .addDnsServer(DNS_IP)
-                .addDisallowedApplication(packageName)
+                // Uygulamanin kendisi de tunelin icinde: hiz testi ve site kontrolu diger uygulamalarla ayni yoldan
+                // gecer. Proxy'nin disari giden soketleri protect() ile tunel disina alinir.
                 .apply { if (Build.VERSION.SDK_INT >= 29) setMetered(false) }
                 .establish()
         } catch (e: Exception) {
@@ -219,17 +227,56 @@ class XrVpnService : VpnService() {
         tun = pfd
         socks = srv
         tproxy = tp
+        tunnelCfg = cfg
         running = true
         XrState.set {
-            UiState(phase = Phase.On, title = "Erişim açık", sub = "Siteler kontrol ediliyor…", method = method.name, active = true)
+            UiState(phase = Phase.Working, title = "Kontrol ediliyor…", sub = "Tünel açıldı, internet deneniyor", method = method.name, active = true)
         }
         XrState.log("Tünel açıldı, yöntem: ${method.name}")
-        startForegroundCompat("DPI açık", method.name)
-        val prober = Prober(srv.port, user, pass) { host, session ->
+        startForegroundCompat("DPI açılıyor…", "İnternet deneniyor")
+        val verify = { host: String, session: javax.net.ssl.SSLSession ->
             javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
         }
-        control = Thread({ controlLoop(srv, prober, prefs) }, "xr-control").apply { isDaemon = true; start() }
+        // Tunelin icinden (diger uygulamalarla ayni yol) ve disindan (hattin kendisi) iki ayri test
+        val viaTunnel = Prober(verify, Prober.system())
+        val direct = Prober(verify, directOpener(srv))
+        control = Thread({ controlLoop(srv, viaTunnel, direct, prefs) }, "xr-control").apply { isDaemon = true; start() }
         watchNetwork()
+    }
+
+    /** Tunelin disindan baglanti: DNS'i proxy'nin kendi cozucusu yapar, soket protect edilir. */
+    private fun directOpener(srv: SocksServer): (String, Int) -> Socket = { host, port ->
+        val ip = srv.dns.lookupA(host).firstOrNull() ?: throw java.net.UnknownHostException(host)
+        val s = Socket()
+        try {
+            if (!hooks.protect(s)) throw java.io.IOException("protect")
+            s.connect(java.net.InetSocketAddress(ip, port), 10_000)
+        } catch (e: Exception) {
+            closeQuietly(s)
+            throw e
+        }
+        s
+    }
+
+    /** Sorun yerini gosteren tek satir: tunelden okunan/yazilan paketler, proxy'ye gelen oturumlar, DNS. */
+    private fun diagnostics(srv: SocksServer): String {
+        val st = try { tproxy?.TProxyGetStats() } catch (_: Throwable) { null }
+        val tun = if (st != null && st.size >= 4) "tünel ${st[0]} paket okundu / ${st[2]} yazıldı" else "tünel istatistiği yok"
+        return "Teşhis: $tun · TCP ${srv.tcpSessions.get()} · UDP ${srv.udpSessions.get()} · DNS ${srv.dnsOk.get()} tamam ${srv.dnsFail.get()} hata"
+    }
+
+    /**
+     * hev'i ayni VPN arayuzuyle yeniden baslatir (tunel takildiginda bir kez denenir). stopAll ile ayni kilit:
+     * kapatma sirasinda kapanmis arayuzle yeniden baslatilmasin.
+     */
+    @Synchronized
+    private fun restartTunnel() {
+        if (!running) return
+        val tp = tproxy ?: return
+        val pfd = tun ?: return
+        val cfg = tunnelCfg ?: return
+        try { tp.TProxyStopService() } catch (_: Throwable) {}
+        if (running) tp.TProxyStartService(cfg.absolutePath, pfd.fd)
     }
 
     private fun tunnelConfig(port: Int, user: String, pass: String) = """
@@ -260,33 +307,74 @@ class XrVpnService : VpnService() {
     }
 
     /**
-     * Bekci: test sitelerini ara ara proxy uzerinden dener ve durumu gosterir. Interneti hic kesmez; acilmayan
-     * siteler zaten baglanti basina yeniden denemeyle acilir. Otomatik modda sitelerin cogunda ise yarayan
-     * yontemi genel yontem yapar.
+     * Bekci: test sitelerini tunelin icinden (diger uygulamalarla ayni yoldan) dener ve durumu gosterir.
+     * Tunelden hicbir yer acilmiyor ama hat calisiyorsa tuneli bir kez yeniden kurar; yine olmazsa VPN'i kapatir
+     * ki telefonun interneti kesilmesin. Otomatik modda sitelerin cogunda ise yarayan yontemi genel yontem yapar.
      */
-    private fun controlLoop(srv: SocksServer, prober: Prober, prefs: Prefs) {
+    private fun controlLoop(srv: SocksServer, viaTunnel: Prober, direct: Prober, prefs: Prefs) {
         val targets = Prober.parseHosts(prefs.targets).ifEmpty { Prober.parseHosts(Prefs.DEFAULT_TARGETS) }
         val hosts = listOf(Prober.CONTROL) + targets
+        var broken = 0
+        var verified = false
+        var cycle = 0
         try {
             while (running) {
-                val res = prober.probeAll(hosts)
+                // 30 sn'de bir hafif kontrol (tek site), her 4 turda bir tum test siteleri
+                val full = cycle % 4 == 0
+                var res = viaTunnel.probeAll(if (full) hosts else listOf(Prober.CONTROL), if (full) 45 else 20)
+                // Hafif kontrol basarisizsa karar vermeden once tum siteleri dene
+                if (!full && !res[0].ok && running) res = viaTunnel.probeAll(hosts, 32) // yeniden denemeler (4+4+4+15 sn) sigsin
                 if (!running) break
-                val online = res.any { it.ok }
-                if (online) {
-                    if (prefs.mode == "auto") adoptMethod(srv, prefs, res.drop(1))
-                    publishOn(res)
-                } else {
-                    XrState.set {
-                        it.copy(phase = Phase.Error, title = "İnternet bekleniyor", sub = "Bağlantı gelince kendiliğinden devam eder",
-                            method = method.name, results = res.drop(1))
+                cycle++
+                var next = 30_000L
+                if (res.any { it.ok }) {
+                    if (broken > 0 || !verified) {
+                        XrState.log(if (verified) "Tünel düzeldi" else "Tünel doğrulandı: internet tünelin içinden çalışıyor")
+                        XrState.log(diagnostics(srv))
                     }
-                    startForegroundCompat("DPI açık · internet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
-                    XrState.log("İnternet yok: " + res.joinToString { "${it.host} ${it.detail}" })
+                    verified = true
+                    broken = 0
+                    if (res.size > 1) {
+                        if (prefs.mode == "auto") adoptMethod(srv, prefs, res.drop(1))
+                        publishOn(res)
+                    }
+                } else {
+                    // Tunelden hicbir yer acilmadi: hat mi yok, tunel mi bozuk? Tunelin disindan dene.
+                    val line = direct.probeAll(listOf(Prober.CONTROL), 10)[0]
+                    if (!running) break
+                    XrState.log("Tünelden açılmadı: " + res.joinToString { "${it.host} ${it.detail}" } +
+                        " · tünel dışı: ${line.detail}")
+                    XrState.log(diagnostics(srv))
+                    if (line.ok) {
+                        broken++
+                        if (broken >= 2) {
+                            // Telefonun interneti kesilmesin: tunel calismiyorsa VPN'i birakmak en dogrusu
+                            stopAll("Tünel bu cihazda çalışmadı, internet kesilmesin diye kapatıldı (${res[0].detail})")
+                            return
+                        }
+                        XrState.set {
+                            it.copy(phase = Phase.Working, title = "Tünel yeniden kuruluyor…", sub = "Hat çalışıyor, tünel takıldı",
+                                method = method.name, results = res.drop(1))
+                        }
+                        restartTunnel()
+                        XrState.log("Tünel yeniden başlatıldı")
+                        next = 3_000
+                        cycle = 0 // yeniden kurulumdan sonra tum sitelerle kontrol
+                    } else {
+                        broken = 0
+                        XrState.set {
+                            it.copy(phase = Phase.Error, title = "İnternet bekleniyor", sub = "Bağlantı gelince kendiliğinden devam eder",
+                                method = method.name, results = res.drop(1))
+                        }
+                        startForegroundCompat("DPI açık · internet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
+                        next = 10_000
+                    }
                 }
                 updateStats(srv)
-                waitFor(if (online) 120_000 else 10_000)
+                waitFor(next)
                 if (netChanged) {
                     netChanged = false
+                    cycle = 0
                     srv.forgetSites()
                     XrState.log("Ağ değişti, kontrol ediliyor")
                 }
@@ -440,7 +528,9 @@ class XrVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.xyron.xrnet.STOP"
-        const val DNS_IP = "10.111.0.53"
+        /** VPN'de gosterilen DNS (ByeDPI gibi gercek adres): UDP 53 sorgularini zaten proxy cevaplar; Android
+         *  sifreli DNS (DoT, TCP 853) denerse o da tunelden normal gider. */
+        const val DNS_IP = "1.1.1.1"
         private const val MTU = 8500
         private const val CHANNEL = "status"
         private const val NOTIF_ID = 1

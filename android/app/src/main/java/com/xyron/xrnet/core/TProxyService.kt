@@ -6,12 +6,15 @@ package com.xyron.xrnet.core
  */
 class TProxyService {
     /** Tuneli ayri bir yerel is parcaciginda baslatir, hemen doner. [fd]: VPN arayuzunun dosya tanimlayicisi. */
-    external fun TProxyStartService(configPath: String, fd: Int)
+    external fun TProxyStartService(configPath: String, fd: Int): Boolean
 
     /** Tuneli durdurur ve bitmesini bekler. fd'yi kapatmaz. */
-    external fun TProxyStopService()
+    external fun TProxyStopService(): Boolean
 
-    /** [tx paket, tx bayt, rx paket, rx bayt] */
+    /** Tunel is parcacigi yasiyor mu. */
+    external fun TProxyIsRunning(): Boolean
+
+    /** [telefondan okunan paket, bayt, telefona yazilan paket, bayt] */
     external fun TProxyGetStats(): LongArray?
 
     companion object {

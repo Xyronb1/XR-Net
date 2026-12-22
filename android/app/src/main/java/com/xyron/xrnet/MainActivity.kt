@@ -181,7 +181,7 @@ private fun App(onToggle: () -> Unit, onAddTile: ((String) -> Unit) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("XR Net", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text("v" + BuildConfigVersion.NAME, color = C.muted, fontSize = 12.sp)
+            Text("v" + XrState.version(androidx.compose.ui.platform.LocalContext.current), color = C.muted, fontSize = 12.sp)
         }
         Box(Modifier.weight(1f)) {
             when (tab) {
@@ -243,7 +243,7 @@ private fun AccessScreen(onToggle: () -> Unit, onAddTile: ((String) -> Unit) -> 
         Spacer(Modifier.height(22.dp))
         Text(s.title, color = when (s.phase) { Phase.On -> C.green; Phase.Error -> C.red; else -> C.text }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
-        Text(s.sub, color = C.muted, fontSize = 14.sp)
+        Text(s.sub, color = C.muted, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(24.dp))
 
         Card {
@@ -408,7 +408,18 @@ private fun SpeedScreen() {
 @Composable
 private fun LogScreen() {
     val lines by XrState.log.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (lines.isNotEmpty()) {
+            // Sorun bildirmek icin: butun gunluk tek dokunusla mesaja eklenir
+            Text(
+                "GÜNLÜĞÜ PAYLAŞ", color = C.cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.End).clickable {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n"))
+                    ctx.startActivity(Intent.createChooser(send, "Günlüğü paylaş"))
+                }.padding(vertical = 10.dp),
+            )
+        }
         if (lines.isEmpty()) Text("Henüz kayıt yok. Erişimi açınca burada ne olduğunu görürsün.", color = C.muted, fontSize = 13.sp)
         for (line in lines) Text(line, color = C.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 2.dp))
     }
@@ -444,5 +455,3 @@ private fun Stat(label: String, value: String) {
 }
 
 private fun mb(b: Long) = if (b < 1_000_000) "${b / 1000} KB" else String.format(Locale.US, "%.1f MB", b / 1e6)
-
-private object BuildConfigVersion { const val NAME = "2.1.0" }

@@ -14,8 +14,8 @@ android {
         applicationId = "com.xyron.xrnet"
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.2.0"
         resourceConfigurations += listOf("tr")
     }
 
@@ -80,4 +80,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
+    testImplementation("junit:junit:4.13.2")
 }

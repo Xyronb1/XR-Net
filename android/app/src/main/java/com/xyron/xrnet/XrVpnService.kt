@@ -7,8 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
-import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -22,13 +20,16 @@ import com.xyron.xrnet.core.SocksServer
 import com.xyron.xrnet.core.TProxyService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.io.File
 import java.net.DatagramSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSession
 
 enum class Phase { Off, Working, On, Error }
 
@@ -85,6 +86,13 @@ object XrState {
         }
     }
     val flow: StateFlow<UiState> get() = state
+
+    /** Kurulu surum adi (build.gradle.kts'teki versionName). */
+    fun version(ctx: Context): String = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { null } ?: "?"
+
+    /** Gunlugun ilk satiri: sorun bildirirken surum ve cihaz hep yaninda olsun. */
+    fun about(): String = "XR Net ${appCtx?.let(::version) ?: "?"} · ${Build.MANUFACTURER} ${Build.MODEL} · " +
+        "Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT}) · ${Build.SUPPORTED_ABIS.firstOrNull()}"
 }
 
 /** Ayarlar (SharedPreferences). */
@@ -109,19 +117,16 @@ class Prefs(ctx: Context) {
 /**
  * Yerel VPN (ByeDPI'in Android yapisi): telefonun trafigi VPN arayuzune gelir, hev-socks5-tunnel onu
  * 127.0.0.1'deki SOCKS sunucumuza tasir; biz de hedefe telefonun kendi TCP'siyle baglanip sadece ilk paketin
- * seklini degistiririz. Hicbir uzak sunucu yok. Uygulamanin kendisi VPN'in disinda kalir (dongu olmasin diye).
+ * seklini degistiririz. Hicbir uzak sunucu yok.
+ *
+ * Interneti kesmeme kurallari:
+ *  - VPN, proxy hattin internetini gercekten gecirdigi gorulmeden acilmaz.
+ *  - Acilinca tunelin icinden bir site denenir; olmazsa baska kurulus bicimleri, onlar da olmazsa VPN kapanir.
+ *  - Calisirken tunel bozulursa ayni sira tekrarlanir.
  */
 class XrVpnService : VpnService() {
-    private var tun: ParcelFileDescriptor? = null
-    private var socks: SocksServer? = null
-    private var tproxy: TProxyService? = null
-    private var tunnelCfg: File? = null
-    @Volatile private var control: Thread? = null
-    @Volatile private var running = false
-    @Volatile private var method: Method = Desync.PROFILES[0]
-    private val wake = Object()
-    @Volatile private var netChanged = false
-    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var session: Session? = null
+    @Volatile private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -129,311 +134,71 @@ class XrVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
-            stopAll("Erişim kapatıldı", byUser = true)
+            shutdown("Erişim kapatıldı", byUser = true)
             return START_NOT_STICKY
         }
-        startForegroundCompat("DPI açılıyor…", "Hazırlanıyor")
+        try {
+            goForeground("DPI açılıyor…", "Hazırlanıyor")
+        } catch (e: Exception) { // Android 12+: arka plandan baslatma engeli
+            fail("Başlatılamadı", "Sistem arka planda açmaya izin vermedi, uygulamadan aç")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         cancelAlert()
-        if (!running) startAll()
+        // Ac/kapat isleri tek sirada ve ana is parcacigi disinda: hizli ac-kapa yarisi ve donma olmasin
+        lifecycle.execute {
+            if (session == null) {
+                TProxyService.loadError?.let {
+                    fail("Bu cihazda çalışmıyor", "Tünel kütüphanesi yüklenemedi: $it")
+                    finish(startId)
+                    return@execute
+                }
+                session = Session().also { it.start() }
+            }
+        }
         return START_STICKY
     }
 
-    override fun onRevoke() {
-        stopAll("Başka bir VPN açıldı, XR Net durdu")
-    }
+    override fun onRevoke() = shutdown("Başka bir VPN açıldı, XR Net durdu")
 
     override fun onDestroy() {
-        stopAll(null)
+        if (session != null) shutdown(null)
         super.onDestroy()
     }
 
-    private val hooks = object : NetHooks {
-        // Proxy'nin disari giden her soketi tunelin disina alinir (yoksa trafik tekrar tunele girer, dongu olur).
-        // Android'de bos Socket()'in dosya tanimlayicisi ilk ayarda olusur; ayar yapilmadan protect basarisiz olur.
-        override fun protect(s: Socket) = try {
-            s.tcpNoDelay = true
-            this@XrVpnService.protect(s)
-        } catch (_: Exception) {
-            false
-        }
-        override fun protect(s: DatagramSocket) = try { this@XrVpnService.protect(s) } catch (_: Exception) { false }
-        override fun canSetTtl() = Build.VERSION.SDK_INT >= 26
-        override fun setTtl(s: Socket, ttl: Int): Boolean = try {
-            // Os.setsockoptInt Android 8+; eskilerde "ters sira" yontemleri yeniden deneme listesine girmez
-            if (Build.VERSION.SDK_INT >= 26) {
-                ParcelFileDescriptor.fromSocket(s).use { Os.setsockoptInt(it.fileDescriptor, IPPROTO_IP, IP_TTL, ttl) }
-                true
-            } else false
-        } catch (_: Exception) {
-            false
-        }
-        override fun log(msg: String) = XrState.log(msg)
-    }
-
-    private fun startAll() {
-        TProxyService.loadError?.let {
-            fail("Bu cihazda çalışmıyor", "Tünel kütüphanesi yüklenemedi: $it")
-            stopSelf()
-            return
-        }
-        val prefs = Prefs(this)
-        method = initialMethod(prefs)
-        // Yerel proxy'ye sadece hev baglanabilsin: her acilista rastgele kullanici adi/sifre
-        val user = randomToken()
-        val pass = randomToken()
-        val srv = SocksServer(hooks, { method }, user, pass)
-        try {
-            srv.start()
-        } catch (e: Exception) {
-            fail("Başlatılamadı", "Yerel proxy açılamadı: ${e.message}")
-            stopSelf()
-            return
-        }
-        val pfd = try {
-            Builder()
-                .setSession("XR Net")
-                .setMtu(MTU)
-                .addAddress("10.111.0.2", 32)
-                .addRoute("0.0.0.0", 0)
-                .apply {
-                    // IPv6 de tunele girsin; yoksa IPv6'li aglarda trafik bolunmeden disaridan gider
-                    try { addAddress("fd00:7872::2", 128); addRoute("::", 0) } catch (_: Exception) {}
+    private fun shutdown(reason: String?, byUser: Boolean = false) {
+        val id = lastStartId
+        session?.running = false
+        lifecycle.execute {
+            val s = session
+            session = null
+            s?.close()
+            if (reason != null) {
+                XrState.set {
+                    if (byUser) UiState(sub = reason) else UiState(phase = Phase.Error, title = "XR Net kapandı", sub = reason)
                 }
-                .addDnsServer(DNS_IP)
-                // Uygulamanin kendisi de tunelin icinde: hiz testi ve site kontrolu diger uygulamalarla ayni yoldan
-                // gecer. Proxy'nin disari giden soketleri protect() ile tunel disina alinir.
-                .apply { if (Build.VERSION.SDK_INT >= 29) setMetered(false) }
-                .establish()
-        } catch (e: Exception) {
-            null
-        }
-        if (pfd == null) {
-            srv.stop()
-            fail("VPN açılamadı", "İzin verilmedi ya da başka bir VPN açık")
-            stopSelf()
-            return
-        }
-        val cfg = try {
-            File(noBackupFilesDir, "tunnel.yml").apply { writeText(tunnelConfig(srv.port, user, pass)) }
-        } catch (e: Exception) {
-            srv.stop(); closeQuietly(pfd)
-            fail("Başlatılamadı", "Ayar dosyası yazılamadı")
-            stopSelf()
-            return
-        }
-        val tp = TProxyService()
-        tp.TProxyStartService(cfg.absolutePath, pfd.fd)
-        tun = pfd
-        socks = srv
-        tproxy = tp
-        tunnelCfg = cfg
-        running = true
-        XrState.set {
-            UiState(phase = Phase.Working, title = "Kontrol ediliyor…", sub = "Tünel açıldı, internet deneniyor", method = method.name, active = true)
-        }
-        XrState.log("Tünel açıldı, yöntem: ${method.name}")
-        startForegroundCompat("DPI açılıyor…", "İnternet deneniyor")
-        val verify = { host: String, session: javax.net.ssl.SSLSession ->
-            javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
-        }
-        // Tunelin icinden (diger uygulamalarla ayni yol) ve disindan (hattin kendisi) iki ayri test
-        val viaTunnel = Prober(verify, Prober.system())
-        val direct = Prober(verify, directOpener(srv))
-        control = Thread({ controlLoop(srv, viaTunnel, direct, prefs) }, "xr-control").apply { isDaemon = true; start() }
-        watchNetwork()
-    }
-
-    /** Tunelin disindan baglanti: DNS'i proxy'nin kendi cozucusu yapar, soket protect edilir. */
-    private fun directOpener(srv: SocksServer): (String, Int) -> Socket = { host, port ->
-        val ip = srv.dns.lookupA(host).firstOrNull() ?: throw java.net.UnknownHostException(host)
-        val s = Socket()
-        try {
-            if (!hooks.protect(s)) throw java.io.IOException("protect")
-            s.connect(java.net.InetSocketAddress(ip, port), 10_000)
-        } catch (e: Exception) {
-            closeQuietly(s)
-            throw e
-        }
-        s
-    }
-
-    /** Sorun yerini gosteren tek satir: tunelden okunan/yazilan paketler, proxy'ye gelen oturumlar, DNS. */
-    private fun diagnostics(srv: SocksServer): String {
-        val st = try { tproxy?.TProxyGetStats() } catch (_: Throwable) { null }
-        val tun = if (st != null && st.size >= 4) "tünel ${st[0]} paket okundu / ${st[2]} yazıldı" else "tünel istatistiği yok"
-        return "Teşhis: $tun · TCP ${srv.tcpSessions.get()} · UDP ${srv.udpSessions.get()} · DNS ${srv.dnsOk.get()} tamam ${srv.dnsFail.get()} hata"
-    }
-
-    /**
-     * hev'i ayni VPN arayuzuyle yeniden baslatir (tunel takildiginda bir kez denenir). stopAll ile ayni kilit:
-     * kapatma sirasinda kapanmis arayuzle yeniden baslatilmasin.
-     */
-    @Synchronized
-    private fun restartTunnel() {
-        if (!running) return
-        val tp = tproxy ?: return
-        val pfd = tun ?: return
-        val cfg = tunnelCfg ?: return
-        try { tp.TProxyStopService() } catch (_: Throwable) {}
-        if (running) tp.TProxyStartService(cfg.absolutePath, pfd.fd)
-    }
-
-    private fun tunnelConfig(port: Int, user: String, pass: String) = """
-        tunnel:
-          mtu: $MTU
-        socks5:
-          port: $port
-          address: 127.0.0.1
-          udp: 'udp'
-          username: '$user'
-          password: '$pass'
-        misc:
-          task-stack-size: 81920
-          connect-timeout: 10000
-          read-write-timeout: 300000
-          log-level: error
-    """.trimIndent() + "\n"
-
-    private fun randomToken(): String {
-        val b = ByteArray(12)
-        SecureRandom().nextBytes(b)
-        return b.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun initialMethod(prefs: Prefs): Method {
-        if (prefs.mode != "auto") return Desync.find(prefs.mode) ?: Desync.PROFILES[0]
-        return Desync.find(prefs.lastMethod) ?: Desync.PROFILES[0]
-    }
-
-    /**
-     * Bekci: test sitelerini tunelin icinden (diger uygulamalarla ayni yoldan) dener ve durumu gosterir.
-     * Tunelden hicbir yer acilmiyor ama hat calisiyorsa tuneli bir kez yeniden kurar; yine olmazsa VPN'i kapatir
-     * ki telefonun interneti kesilmesin. Otomatik modda sitelerin cogunda ise yarayan yontemi genel yontem yapar.
-     */
-    private fun controlLoop(srv: SocksServer, viaTunnel: Prober, direct: Prober, prefs: Prefs) {
-        val targets = Prober.parseHosts(prefs.targets).ifEmpty { Prober.parseHosts(Prefs.DEFAULT_TARGETS) }
-        val hosts = listOf(Prober.CONTROL) + targets
-        var broken = 0
-        var verified = false
-        var cycle = 0
-        try {
-            while (running) {
-                // 30 sn'de bir hafif kontrol (tek site), her 4 turda bir tum test siteleri
-                val full = cycle % 4 == 0
-                var res = viaTunnel.probeAll(if (full) hosts else listOf(Prober.CONTROL), if (full) 45 else 20)
-                // Hafif kontrol basarisizsa karar vermeden once tum siteleri dene
-                if (!full && !res[0].ok && running) res = viaTunnel.probeAll(hosts, 32) // yeniden denemeler (4+4+4+15 sn) sigsin
-                if (!running) break
-                cycle++
-                var next = 30_000L
-                if (res.any { it.ok }) {
-                    if (broken > 0 || !verified) {
-                        XrState.log(if (verified) "Tünel düzeldi" else "Tünel doğrulandı: internet tünelin içinden çalışıyor")
-                        XrState.log(diagnostics(srv))
-                    }
-                    verified = true
-                    broken = 0
-                    if (res.size > 1) {
-                        if (prefs.mode == "auto") adoptMethod(srv, prefs, res.drop(1))
-                        publishOn(res)
-                    }
-                } else {
-                    // Tunelden hicbir yer acilmadi: hat mi yok, tunel mi bozuk? Tunelin disindan dene.
-                    val line = direct.probeAll(listOf(Prober.CONTROL), 10)[0]
-                    if (!running) break
-                    XrState.log("Tünelden açılmadı: " + res.joinToString { "${it.host} ${it.detail}" } +
-                        " · tünel dışı: ${line.detail}")
-                    XrState.log(diagnostics(srv))
-                    if (line.ok) {
-                        broken++
-                        if (broken >= 2) {
-                            // Telefonun interneti kesilmesin: tunel calismiyorsa VPN'i birakmak en dogrusu
-                            stopAll("Tünel bu cihazda çalışmadı, internet kesilmesin diye kapatıldı (${res[0].detail})")
-                            return
-                        }
-                        XrState.set {
-                            it.copy(phase = Phase.Working, title = "Tünel yeniden kuruluyor…", sub = "Hat çalışıyor, tünel takıldı",
-                                method = method.name, results = res.drop(1))
-                        }
-                        restartTunnel()
-                        XrState.log("Tünel yeniden başlatıldı")
-                        next = 3_000
-                        cycle = 0 // yeniden kurulumdan sonra tum sitelerle kontrol
-                    } else {
-                        broken = 0
-                        XrState.set {
-                            it.copy(phase = Phase.Error, title = "İnternet bekleniyor", sub = "Bağlantı gelince kendiliğinden devam eder",
-                                method = method.name, results = res.drop(1))
-                        }
-                        startForegroundCompat("DPI açık · internet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
-                        next = 10_000
-                    }
-                }
-                updateStats(srv)
-                waitFor(next)
-                if (netChanged) {
-                    netChanged = false
-                    cycle = 0
-                    srv.forgetSites()
-                    XrState.log("Ağ değişti, kontrol ediliyor")
-                }
+                if (s != null) XrState.log(reason)
             }
-        } catch (_: InterruptedException) {
-        }
-    }
-
-    /** Acilan sitelerin cogu ayni baska yontemle acildiysa onu genel yontem yap (yeni sitelerde ilk o denensin). */
-    private fun adoptMethod(srv: SocksServer, prefs: Prefs, res: List<ProbeResult>) {
-        val okHosts = res.filter { it.ok }.map { it.host }
-        if (okHosts.isEmpty()) return
-        val byMethod = okHosts.groupingBy { srv.siteMethod(it) ?: method }.eachCount()
-        val best = byMethod.maxByOrNull { it.value }?.key ?: return
-        if (best != method && byMethod[best]!! > (byMethod[method] ?: 0)) {
-            method = best
-            XrState.log("Genel yöntem: ${best.name}")
-        }
-        prefs.lastMethod = method.id
-    }
-
-    private fun publishOn(res: List<ProbeResult>) {
-        val targets = res.drop(1)
-        val ok = targets.count { it.ok }
-        val all = ok == targets.size
-        val sub = "$ok/${targets.size} test sitesi açık"
-        XrState.set {
-            it.copy(phase = Phase.On, title = if (all) "Erişim açık" else if (ok == 0) "Açık, siteler açılmadı" else "Kısmen açık",
-                sub = sub, method = method.name, results = targets)
-        }
-        startForegroundCompat(if (all) "DPI açık" else "DPI kısmen açık", "${method.name} · $sub")
-    }
-
-    private fun updateStats(srv: SocksServer) {
-        XrState.set { it.copy(up = srv.bytesUp.get(), down = srv.bytesDown.get(), conns = srv.active) }
-    }
-
-    private fun waitFor(ms: Long) {
-        val end = System.currentTimeMillis() + ms
-        while (running && !netChanged) {
-            val left = end - System.currentTimeMillis()
-            if (left <= 0) break
-            synchronized(wake) { wake.wait(minOf(left, 1000)) }
-            socks?.let { updateStats(it) }
-        }
-    }
-
-    private fun watchNetwork() {
-        if (Build.VERSION.SDK_INT < 24) return
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            private var first = true
-            override fun onAvailable(network: Network) {
-                if (first) { first = false; return }
-                netChanged = true
-                synchronized(wake) { wake.notifyAll() }
+            XrState.set { it.copy(active = false) }
+            // Kullanici kapatmadiysa haber ver; kendisi kapattiysa eski uyariyi temizle
+            if (byUser) cancelAlert() else if (s != null && reason != null) postAlert(reason)
+            finish(id)
+            if (Tunnel.stuck) {
+                // Motor durmadi: ayni surecte bir daha baslatilamaz. VPN zaten kapandi, temiz surecle devam edilsin.
+                XrState.log("Tünel motoru takıldı, uygulama yeniden başlatılmalı")
+                Thread.sleep(500)
+                android.os.Process.killProcess(android.os.Process.myPid())
             }
         }
-        try { cm.registerDefaultNetworkCallback(cb); netCallback = cb } catch (_: Exception) {}
+    }
+
+    /** Servisi kapatir; bu arada yeni bir baslatma istegi geldiyse ([startId] eskidiyse) acik kalir. */
+    private fun finish(startId: Int) {
+        if (startId != lastStartId) return
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
+        stopSelf(startId)
     }
 
     private fun fail(title: String, sub: String) {
@@ -441,37 +206,337 @@ class XrVpnService : VpnService() {
         XrState.log("$title: $sub")
     }
 
-    private fun closeQuietly(c: java.io.Closeable?) {
-        try { c?.close() } catch (_: Exception) {}
-    }
+    /** Bir "ac" ile "kapat" arasindaki her sey: proxy, tunel, hat izleme ve bekci is parcacigi. */
+    private inner class Session : Thread("xr-control") {
+        @Volatile var running = true
+        private val prefs = Prefs(this@XrVpnService)
+        @Volatile private var method = initialMethod()
+        /** Uygulama tunelin icindeyken disari cikarilamayan soket donguye girer; o yuzden o durumda sart. */
+        @Volatile private var protectRequired = false
+        @Volatile private var lineChanged = false
+        private val wake = Object()
+        private val hosts = listOf(Prober.CONTROL) +
+            Prober.parseHosts(prefs.targets).ifEmpty { Prober.parseHosts(Prefs.DEFAULT_TARGETS) }
+        private val line = LineMonitor(this@XrVpnService) {
+            lineChanged = true
+            wakeUp()
+        }
+        private val hooks = Hooks()
+        // Yerel proxy'ye sadece tunel baglanabilsin: her acilista rastgele kullanici adi/sifre
+        private val user = randomToken()
+        private val pass = randomToken()
+        private val srv = SocksServer(hooks, { method }, user, pass, Tunnel.DNS)
+        private val tunnel = Tunnel(this@XrVpnService, srv, user, pass)
+        private var setup = Tunnel.SETUPS[0]
+        private var dnsAtOpen = 0L
+        /** Tunelin icinden (diger uygulamalarla ayni yol: sistem DNS'i, VPN, hev, proxy). */
+        private val viaTunnel = Prober(hooks::verifyTls, Prober.system(6_000))
+        /** Dogrudan proxy'ye: tunel karismadan hat + DNS + yontem. */
+        private val viaProxy by lazy { Prober(hooks::verifyTls, Prober.socks(srv.port, user, pass)) }
 
-    @Synchronized
-    private fun stopAll(reason: String?, byUser: Boolean = false) {
-        val wasRunning = running
-        running = false
-        synchronized(wake) { wake.notifyAll() }
-        control?.interrupt()
-        control = null
-        // Sira: once tunel (hev), sonra VPN arayuzu, en son proxy
-        try { tproxy?.TProxyStopService() } catch (_: Throwable) {}
-        tproxy = null
-        closeQuietly(tun)
-        tun = null
-        socks?.stop()
-        socks = null
-        netCallback?.let { cb ->
-            try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {}
+        init { isDaemon = true }
+
+        override fun run() {
+            try {
+                XrState.log(XrState.about())
+                line.start()
+                srv.start()
+                if (!awaitLine()) return
+                if (!openTunnel()) return
+                watch()
+            } catch (_: InterruptedException) {
+            } catch (e: Throwable) {
+                // Beklenmeyen hata VPN'i sahipsiz birakmasin
+                XrState.log("Beklenmeyen hata: ${e.javaClass.simpleName} ${e.message ?: ""}")
+                if (running) shutdown("Beklenmeyen hata, internet kesilmesin diye kapatıldı")
+            }
         }
-        netCallback = null
-        if (reason != null && (wasRunning || XrState.state.value.phase != Phase.Error)) {
-            XrState.set { UiState(sub = reason) }
-            XrState.log(reason)
+
+        fun close() {
+            running = false
+            interrupt()
+            wakeUp()
+            synchronized(tunnel) { tunnel.close() }
+            srv.stop()
+            line.stop()
         }
-        XrState.set { it.copy(active = false) }
-        // Kullanici kapatmadiysa (baska VPN acildi) haber ver; kendisi kapattiysa eski uyariyi temizle
-        if (byUser) cancelAlert() else if (wasRunning && reason != null) postAlert(reason)
-        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
-        stopSelf()
+
+        /** VPN acilmadan once hatti ve yontemleri proxy uzerinden dener; internet yoksa gelene kadar bekler. */
+        private fun awaitLine(): Boolean {
+            var tries = 0
+            while (running) {
+                working("Yöntem seçiliyor…", "Hattın deneniyor")
+                val res = viaProxy.probeAll(hosts, 14)
+                if (!running) break
+                if (res.any { it.ok }) {
+                    XrState.log(line.describe())
+                    XrState.log("Hat tamam: " + summary(res) + " · DNS: ${srv.dns.source}")
+                    adoptMethod(res)
+                    return true
+                }
+                if (tries++ % 6 == 0) XrState.log("Hat henüz çalışmıyor: " + summary(res) + " · " + line.describe())
+                waiting(res)
+                pause(5_000)
+                consumeLineChange()
+            }
+            return false
+        }
+
+        /** Kurulus bicimlerini sirayla dener; tunelin icinden internet gecen ilki kalir. Hicbiri olmazsa VPN kapanir. */
+        private fun openTunnel(): Boolean {
+            var reason = ""
+            for (s in Tunnel.SETUPS) {
+                if (!running) return false
+                working("Tünel kuruluyor…", "Birkaç saniye sürer")
+                val err = synchronized(tunnel) {
+                    if (!running) return false
+                    protectRequired = s.selfInside
+                    dnsAtOpen = srv.dnsOk.get()
+                    tunnel.open(s)
+                }
+                if (err != null) {
+                    // Izin/VPN hatasi her bicimde ayni olur, digerlerini denemenin anlami yok
+                    shutdown(err)
+                    return false
+                }
+                setup = s
+                val problem = verifyTunnel(s)
+                if (problem == null) {
+                    XrState.log("Tünel doğrulandı (${s.label}), yöntem: ${method.name}")
+                    XrState.log(diagnostics())
+                    return true
+                }
+                if (!running) return false
+                reason = problem
+                XrState.log("Tünel çalışmadı (${s.label}): $problem")
+                XrState.log(diagnostics())
+                synchronized(tunnel) { tunnel.close() }
+                protectRequired = false
+                if (Tunnel.stuck) break
+            }
+            val hint = line.privateDnsHost()?.let { " Telefonda Özel DNS açık ($it); Ayarlar'dan Otomatik yapıp tekrar dene." } ?: ""
+            shutdown("Tünel bu cihazda çalışmadı, internetin kesilmesin diye kapatıldı ($reason).$hint")
+            return false
+        }
+
+        /** Tunelden gercekten internet geciyor mu; geciyorsa null, yoksa sebep. */
+        private fun verifyTunnel(s: TunnelSetup): String? {
+            val end = now() + VERIFY_MS
+            var last = "cevap yok"
+            while (running && now() < end) {
+                if (!tunnel.alive) return "motor durdu"
+                if (s.selfInside) {
+                    val r = viaTunnel.probeAll(VERIFY_HOSTS, 6)
+                    // VPN yeni acilinca ilk baglantilar henuz tunele yonlenmemis olabilir: site acildi diye yetinme,
+                    // cevaplar gercekten tunelden donmus olmali
+                    if (r.any { it.ok } && tunnel.stats()[2] >= MIN_REPLIES) return null
+                    last = if (r.any { it.ok }) "trafik tünele girmedi" else summary(r)
+                } else {
+                    // Uygulama disarida: kendi testimiz tunele girmez, telefonun kendi trafigine bakilir
+                    if (srv.dnsOk.get() > dnsAtOpen && tunnel.stats()[2] >= MIN_REPLIES) return null
+                    last = "telefonun trafiği tünelden geçmedi"
+                }
+                pause(1_000)
+            }
+            return last
+        }
+
+        /** Bekci: durumu gosterir, hat degisince yontemi yeniden secer, tunel bozulursa yeniden kurar. */
+        private fun watch() {
+            var cycle = 0
+            while (running) {
+                val full = cycle % FULL_EVERY == 0
+                var res = probe(if (full) hosts else hosts.take(1))
+                if (!full && running && res.none { it.ok }) res = probe(VERIFY_HOSTS)
+                if (!running) return
+                cycle++
+                var next = CHECK_MS
+                if (res.any { it.ok }) {
+                    if (full) {
+                        adoptMethod(res)
+                        publishOn(res)
+                    }
+                } else if (setup.selfInside) {
+                    // Tunelden hicbir yer acilmadi: hat mi yok, tunel mi bozuk?
+                    val direct = viaProxy.probeAll(VERIFY_HOSTS, 10)
+                    if (!running) return
+                    XrState.log("Tünelden açılmadı: ${summary(res)} · tünelsiz: ${summary(direct)}")
+                    if (direct.any { it.ok }) {
+                        if (!rebuild()) return
+                        next = 0
+                    } else {
+                        waiting(res)
+                        next = 8_000
+                    }
+                    cycle = 0
+                } else {
+                    waiting(res)
+                    next = 8_000
+                    cycle = 0
+                }
+                pause(next)
+                if (consumeLineChange()) {
+                    XrState.log("Hat değişti. " + line.describe())
+                    cycle = 0
+                }
+                if (running && !tunnel.alive) {
+                    XrState.log("Tünel motoru durdu")
+                    if (!rebuild()) return
+                    cycle = 0
+                }
+            }
+        }
+
+        private fun rebuild(): Boolean {
+            XrState.log(diagnostics())
+            XrState.log("Tünel yeniden kuruluyor")
+            synchronized(tunnel) { tunnel.close() }
+            protectRequired = false
+            if (Tunnel.stuck) {
+                shutdown("Tünel takıldı, internetin kesilmesin diye kapatıldı")
+                return false
+            }
+            return openTunnel()
+        }
+
+        private fun probe(list: List<String>) = (if (setup.selfInside) viaTunnel else viaProxy).probeAll(list, if (list.size > 2) 28 else 10)
+
+        private fun initialMethod(): Method =
+            Desync.find(if (prefs.mode != "auto") prefs.mode else prefs.lastMethod) ?: Desync.PROFILES[0]
+
+        /** Otomatik mod: acilan sitelerin cogu baska bir yontemle acildiysa genel yontem o olur. */
+        private fun adoptMethod(res: List<ProbeResult>) {
+            if (prefs.mode != "auto") return
+            if (srv.siteMethod(Prober.CONTROL) == Desync.PLAIN || srv.splittingBroken) {
+                // Bu hat bolunmus istekleri gecirmiyor: genelde dokunma, engelli siteler kendi yontemini bulur
+                if (method != Desync.PLAIN) {
+                    method = Desync.PLAIN
+                    XrState.log("Bu hat bölmeyi kaldırmıyor; sadece engelli sitelerde kullanılacak")
+                }
+                return
+            }
+            val okHosts = res.drop(1).filter { it.ok }.map { it.host }
+            if (okHosts.isEmpty()) return
+            val byMethod = okHosts.groupingBy { srv.siteMethod(it) ?: method }.eachCount()
+            val best = byMethod.maxByOrNull { it.value }?.key ?: return
+            if (best != method && best != Desync.PLAIN && byMethod[best]!! > (byMethod[method] ?: 0)) {
+                method = best
+                XrState.log("Genel yöntem: ${best.name}")
+            }
+            if (method != Desync.PLAIN) prefs.lastMethod = method.id
+        }
+
+        private fun consumeLineChange(): Boolean {
+            if (!lineChanged) return false
+            lineChanged = false
+            srv.networkChanged()
+            method = initialMethod()
+            return true
+        }
+
+        // ---- durum ----
+
+        private fun summary(res: List<ProbeResult>) = res.joinToString { "${it.host} ${it.detail}" }
+
+        /** Sorun yerini gosteren tek satir. */
+        private fun diagnostics(): String {
+            val st = tunnel.stats()
+            return "Teşhis: tünel ${st[0]} paket okundu / ${st[2]} yazıldı · TCP ${srv.tcpSessions.get()} · UDP ${srv.udpSessions.get()} · " +
+                "DNS ${srv.dnsOk.get()} tamam ${srv.dnsFail.get()} hata (${srv.dns.source}) · çıkış hatası ${hooks.failures.get()}" +
+                (tunnel.lastError()?.let { " · motor: $it" } ?: "")
+        }
+
+        private fun working(title: String, sub: String) =
+            XrState.set { UiState(phase = Phase.Working, title = title, sub = sub, method = method.name, active = true) }
+
+        private fun waiting(res: List<ProbeResult>) {
+            XrState.set {
+                it.copy(phase = Phase.Error, title = "İnternet bekleniyor", sub = "Bağlantı gelince kendiliğinden devam eder",
+                    method = method.name, results = res.drop(1), active = true)
+            }
+            updateNotification("İnternet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
+        }
+
+        private fun publishOn(res: List<ProbeResult>) {
+            val targets = res.drop(1)
+            val ok = targets.count { it.ok }
+            val all = ok == targets.size
+            val sub = "$ok/${targets.size} test sitesi açık"
+            XrState.set {
+                it.copy(phase = Phase.On, title = if (all) "Erişim açık" else if (ok == 0) "Açık, siteler açılmadı" else "Kısmen açık",
+                    sub = sub, method = method.name, results = targets, active = true)
+            }
+            updateNotification(if (all) "DPI açık" else "DPI kısmen açık", "${method.name} · $sub")
+        }
+
+        // ---- bekleme ----
+
+        private fun wakeUp() = synchronized(wake) { wake.notifyAll() }
+
+        private fun pause(ms: Long) {
+            val end = now() + ms
+            while (running && !lineChanged) {
+                val left = end - now()
+                if (left <= 0) break
+                synchronized(wake) { wake.wait(minOf(left, 1000)) }
+                XrState.set { it.copy(up = srv.bytesUp.get(), down = srv.bytesDown.get(), conns = srv.active) }
+                if (left > 2_000 && protectRequired && (!tunnel.alive || stalled())) break // motor durdu, hemen ilgilen
+            }
+        }
+
+        private var sentSeen = 0L
+        private var receivedSeen = 0L
+        private var receivedAt = 0L
+
+        /** Tunel tikandi mi: paket giriyor ama hic cikmiyor. */
+        private fun stalled(): Boolean {
+            val st = tunnel.stats()
+            if (st[2] != receivedSeen || receivedAt == 0L) {
+                receivedSeen = st[2]; sentSeen = st[0]; receivedAt = now()
+                return false
+            }
+            if (st[0] - sentSeen < STALL_PACKETS || now() - receivedAt < STALL_MS) return false
+            receivedAt = 0 // bir kez haber ver, karari asil kontrol versin
+            return true
+        }
+
+        private inner class Hooks : NetHooks {
+            val failures = AtomicLong()
+
+            // Proxy'nin disari giden her soketi tunelin disina alinir (yoksa trafik tekrar tunele girer, dongu olur).
+            // Android'de bos Socket()'in dosya tanimlayicisi ilk ayarda olusur; ayar yapilmadan protect basarisiz olur.
+            override fun protect(s: Socket) = outside(
+                { s.tcpNoDelay = true; this@XrVpnService.protect(s) }, { line.bind(s) },
+            )
+
+            override fun protect(s: DatagramSocket) = outside({ this@XrVpnService.protect(s) }, { line.bind(s) })
+
+            private fun outside(first: () -> Boolean, second: () -> Boolean): Boolean {
+                for (f in listOf(first, second)) {
+                    try { if (f()) return true } catch (_: Exception) {}
+                }
+                if (!protectRequired) return true // uygulama zaten tunelin disinda (ya da VPN henuz kapali)
+                failures.incrementAndGet()
+                return false
+            }
+
+            override fun lineDns() = line.dns()
+            override fun verifyTls(host: String, session: SSLSession) =
+                HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
+
+            override fun canSetTtl() = Build.VERSION.SDK_INT >= 26
+            override fun setTtl(s: Socket, ttl: Int): Boolean = try {
+                // Os.setsockoptInt Android 8+; eskilerde "ters sira" yontemleri yeniden deneme listesine girmez
+                if (Build.VERSION.SDK_INT >= 26) {
+                    ParcelFileDescriptor.fromSocket(s).use { Os.setsockoptInt(it.fileDescriptor, IPPROTO_IP, IP_TTL, ttl) }
+                    true
+                } else false
+            } catch (_: Exception) {
+                false
+            }
+
+            override fun log(msg: String) = XrState.log(msg)
+        }
     }
 
     private fun ensureChannels(nm: NotificationManager) {
@@ -487,13 +552,24 @@ class XrVpnService : VpnService() {
     private fun builder(channel: String) =
         if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else @Suppress("DEPRECATION") Notification.Builder(this)
 
-    /** Kalici durum bildirimi: "DPI açık" + yontem. Ayni kimlikle tekrar cagrilinca guncellenir. */
-    private fun startForegroundCompat(title: String, text: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        ensureChannels(nm)
+    private val notifications get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun goForeground(title: String, text: String) {
+        val n = statusNotification(title, text)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(NOTIF_ID, n)
+    }
+
+    private fun updateNotification(title: String, text: String) {
+        try { notifications.notify(NOTIF_ID, statusNotification(title, text)) } catch (_: Exception) {}
+    }
+
+    /** Kalici durum bildirimi: "DPI açık" + yontem. */
+    private fun statusNotification(title: String, text: String): Notification {
+        ensureChannels(notifications)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), piFlags)
         val stop = PendingIntent.getService(this, 1, Intent(this, XrVpnService::class.java).setAction(ACTION_STOP), piFlags)
-        val n = builder(CHANNEL).setSmallIcon(R.drawable.ic_stat)
+        return builder(CHANNEL).setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
@@ -501,43 +577,58 @@ class XrVpnService : VpnService() {
             .setShowWhen(false)
             .addAction(@Suppress("DEPRECATION") Notification.Action.Builder(0, "Kapat", stop).build())
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIF_ID, n)
     }
 
     /** DPI kullanici istemeden kapandiysa gorunur tek seferlik uyari. */
     private fun postAlert(reason: String) {
         try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            ensureChannels(nm)
+            ensureChannels(notifications)
             val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), piFlags)
             val n = builder(CHANNEL_ALERT).setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("DPI kapandı")
-                .setContentText("$reason. Tekrar açmak için dokun.")
+                .setContentText(reason)
+                .setStyle(Notification.BigTextStyle().bigText("$reason Tekrar açmak için dokun."))
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(ALERT_ID, n)
+            notifications.notify(ALERT_ID, n)
         } catch (_: Exception) {
         }
     }
 
     private fun cancelAlert() {
-        try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ALERT_ID) } catch (_: Exception) {}
+        try { notifications.cancel(ALERT_ID) } catch (_: Exception) {}
     }
 
     companion object {
         const val ACTION_STOP = "com.xyron.xrnet.STOP"
-        /** VPN'de gosterilen DNS (ByeDPI gibi gercek adres): UDP 53 sorgularini zaten proxy cevaplar; Android
-         *  sifreli DNS (DoT, TCP 853) denerse o da tunelden normal gider. */
-        const val DNS_IP = "1.1.1.1"
-        private const val MTU = 8500
+        /** Ac/kapat isleri surec genelinde tek sirada (hev surecte tek ornek calisir). */
+        private val lifecycle = Executors.newSingleThreadExecutor { r -> Thread(r, "xr-lifecycle") }
+
+        /** Tunel dogrulamasi: iki ayri sirket, biri kapali olsa da karar dogru ciksin. */
+        private val VERIFY_HOSTS = listOf(Prober.CONTROL, "www.cloudflare.com")
+        private const val VERIFY_MS = 10_000L
+        private const val CHECK_MS = 30_000L
+        /** Telefon tunele paket yollayip bu sure hic cevap almadiysa siradaki kontrol beklenmez. */
+        private const val STALL_MS = 6_000L
+        private const val STALL_PACKETS = 8
+        /** Bir DNS cevabi + bir TLS el sikismasi en az bu kadar paket eder. */
+        private const val MIN_REPLIES = 5L
+        private const val FULL_EVERY = 4
         private const val CHANNEL = "status"
         private const val NOTIF_ID = 1
         private const val CHANNEL_ALERT = "alert"
         private const val ALERT_ID = 2
         private const val IPPROTO_IP = 0
         private const val IP_TTL = 2
+
+        private fun now() = System.nanoTime() / 1_000_000
+
+        private fun randomToken(): String {
+            val b = ByteArray(12)
+            SecureRandom().nextBytes(b)
+            return b.joinToString("") { "%02x".format(it) }
+        }
 
         fun start(ctx: Context) {
             val i = Intent(ctx, XrVpnService::class.java)

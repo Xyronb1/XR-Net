@@ -2,7 +2,9 @@ package com.xyron.xrnet.core
 
 import java.io.OutputStream
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.Socket
+import javax.net.ssl.SSLSession
 
 /** Platforma ozel isler: Android'de VpnService.protect() ve soket TTL'si; test duzeneginde bos. */
 interface NetHooks {
@@ -13,6 +15,10 @@ interface NetHooks {
     fun setTtl(s: Socket, ttl: Int): Boolean = false
     /** setTtl bu cihazda calisiyor mu (yeniden deneme listesine "ters sira" yontemlerini koymak icin). */
     fun canSetTtl(): Boolean = false
+    /** Telefonun bagli oldugu hattin (VPN degil) kendi DNS sunuculari; bilinmiyorsa bos. */
+    fun lineDns(): List<InetAddress> = emptyList()
+    /** TLS sertifikasi [host] icin gecerli mi. */
+    fun verifyTls(host: String, session: SSLSession): Boolean = true
     fun log(msg: String) {}
 }
 
@@ -50,6 +56,9 @@ object Desync {
         Method("tr-disoob", "Ters sıra + OOB", split = "sni", disorder = true, oob = true),
         Method("dns-only", "Sadece DNS", httpTricks = false),
     )
+
+    /** Pakete dokunmayan yontem: digerleri hatti bozuyorsa interneti acik tutan son care. */
+    val PLAIN = PROFILES.last()
 
     fun find(id: String?) = PROFILES.firstOrNull { it.id == id }
 

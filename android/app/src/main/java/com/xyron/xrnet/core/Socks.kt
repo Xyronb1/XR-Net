@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,7 +36,8 @@ import java.util.concurrent.atomic.AtomicLong
  * (TLS ClientHello / HTTP istegi) secilen yontemle bolerek yollariz. ByeDPI'in Android'deki yapisi da budur.
  *
  * Site acilmazsa (baglanti kesildi, cevap gelmedi, TLS uyarisi) ayni hedefe yeni soketle siradaki yontem
- * denenir; calisan yontem o site icin hatirlanir.
+ * denenir; calisan yontem o site icin hatirlanir. Son deneme her zaman hic dokunulmamis baglantidir: bolmeyi
+ * kaldirmayan bir hatta bile XR Net'siz acilan her yer XR Net aciken de acilir.
  *
  * Android'e bagli degil: ayni kod Linux'ta test duzeneginde calisir (LinuxHarness).
  */
@@ -44,9 +46,18 @@ class SocksServer(
     private val method: () -> Method,
     private val user: String,
     private val pass: String,
-    /** VPN'de DNS sunucusu olarak gosterilen sahte adres: TCP 53 gercek DNS'e gider, diger portlar reddedilir. */
+    /**
+     * VPN'de DNS sunucusu olarak gosterilen sahte adres. TCP 53 de burada cozulur; diger portlar reddedilir ki
+     * Android'in otomatik sifreli DNS'i (853) hemen vazgecip normal sorguya donsun.
+     */
     private val fakeDns: String? = null,
+    /** Ayni anda en cok bu kadar TCP baglantisi: yuzlerce baglanti acan uygulama (torrent) bellegi bitirip servisi cokertmesin. */
+    maxTcp: Int = 600,
 ) {
+    private val tcpSlots = Semaphore(maxTcp)
+    /** TCP'ye ek pay: baglantilar dolsa bile DNS ve UDP calismaya devam eder. */
+    private val sessionSlots = Semaphore(maxTcp + 300)
+    private val fullWarned = java.util.concurrent.atomic.AtomicBoolean(false)
     private val server = ServerSocket()
     val port: Int get() = server.localPort
     @Volatile private var running = false
@@ -63,6 +74,12 @@ class SocksServer(
 
     /** Hangi sitede hangi yontem calisti (bir sonraki baglanti dogrudan onunla baslar). */
     private val siteMethods = ConcurrentHashMap<String, Method>()
+    /** Sitede ise yaramadigi gorulen yontemler: sonraki baglantilarda once denenmemisler gelir. */
+    private val siteFailed = ConcurrentHashMap<String, Set<String>>()
+    /** Bolunmus istekle acilmayip dokunulmamis istekle acilan site sayisi (hat bolmeyi bozuyor demektir). */
+    private val plainWins = AtomicInteger()
+    /** Bolunmus istekle acilan site baglantisi sayisi. */
+    private val splitWins = AtomicInteger()
     val bytesUp = AtomicLong()
     val bytesDown = AtomicLong()
     val retried = AtomicLong()
@@ -91,9 +108,20 @@ class SocksServer(
         for (c in open) closeQuietly(c)
         open.clear()
         pool.shutdownNow()
+        dns.close()
     }
 
-    fun forgetSites() = siteMethods.clear()
+    /** Ag degisti: site yontemleri ve DNS tercihi eski hatta aitti. */
+    fun networkChanged() {
+        siteMethods.clear()
+        siteFailed.clear()
+        plainWins.set(0)
+        splitWins.set(0)
+        dns.reset()
+    }
+
+    /** Bu hat bolunmus istekleri gecirmiyor mu (dokunulmamis istek calisiyor, bolunmusler calismiyor). */
+    val splittingBroken: Boolean get() = plainWins.get() >= 3 && splitWins.get() == 0
 
     /** Site icin hatirlanan yontem (yoksa null: genel yontem calisiyor demektir). */
     fun siteMethod(host: String): Method? = siteMethods[host]
@@ -107,10 +135,12 @@ class SocksServer(
                 Thread.sleep(50) // dosya tanimlayicisi bittiyse donup durmasin
                 continue
             }
+            if (!sessionSlots.tryAcquire()) { closeQuietly(c); continue }
             open.add(c)
             try {
-                pool.execute { handle(c) }
-            } catch (_: Exception) {
+                pool.execute { try { handle(c) } finally { sessionSlots.release() } }
+            } catch (_: Throwable) { // is parcacigi acilamadi (bellek) dahil: servis cokmesin, bu baglanti dussun
+                sessionSlots.release()
                 open.remove(c)
                 closeQuietly(c)
             }
@@ -137,7 +167,7 @@ class SocksServer(
                 3 -> udpAssociate(c, inp, out)
                 else -> reply(out, 7)
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) { // bellek hatasi dahil: sadece bu baglanti dussun
         } finally {
             open.remove(c)
             closeQuietly(c)
@@ -200,12 +230,22 @@ class SocksServer(
     }
 
     private fun connect(c: Socket, cin: InputStream, cout: OutputStream, req: Request) {
-        var target = InetSocketAddress(req.addr, req.port)
+        val target = InetSocketAddress(req.addr, req.port)
         if (fakeDns != null && req.addr.hostAddress == fakeDns) {
-            // Uygulama DNS'i TCP ile sordu (buyuk cevap): gercek bir DNS sunucusuna yonlendir
             if (req.port != 53) { reply(cout, 5); return }
-            target = InetSocketAddress("1.1.1.1", 53)
+            reply(cout, 0)
+            dnsOverTcp(c, cin, cout)
+            return
         }
+        if (!tcpSlots.tryAcquire()) {
+            if (fullWarned.compareAndSet(false, true)) hooks.log("Çok fazla bağlantı açıldı, fazlası reddediliyor")
+            reply(cout, 5)
+            return
+        }
+        try { connectTo(c, cin, cout, target) } finally { tcpSlots.release() }
+    }
+
+    private fun connectTo(c: Socket, cin: InputStream, cout: OutputStream, target: InetSocketAddress) {
         val s = Socket()
         open.add(s)
         try {
@@ -228,6 +268,20 @@ class SocksServer(
         }
     }
 
+    /** Uygulama DNS'i TCP ile sordu (buyuk cevap): 2 bayt uzunluk + sorgu (RFC 1035 4.2.2). */
+    private fun dnsOverTcp(c: Socket, cin: InputStream, cout: OutputStream) {
+        c.soTimeout = 15_000
+        val inp = DataInputStream(cin)
+        while (running) {
+            val q = ByteArray(inp.readUnsignedShort()).also { inp.readFully(it) }
+            val ans = dns.resolve(q, q.size)
+            if (ans == null) { dnsFail.incrementAndGet(); return }
+            dnsOk.incrementAndGet()
+            cout.write(byteArrayOf((ans.size ushr 8).toByte(), ans.size.toByte()) + ans)
+            cout.flush()
+        }
+    }
+
     /** Uygulama ile hedef arasinda veri tasir; 443/80'de ilk istegi yontemle yollar ve gerekirse yeniden dener. */
     private fun relay(c: Socket, cin: InputStream, cout: OutputStream, s0: Socket, target: InetSocketAddress) {
         var s = s0
@@ -238,7 +292,7 @@ class SocksServer(
                 try {
                     pump(sock.getInputStream(), cout, bytesDown)
                     try { c.shutdownOutput() } catch (_: Exception) {}
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     closeQuietly(c); closeQuietly(sock)
                 } finally {
                     done.countDown()
@@ -267,7 +321,7 @@ class SocksServer(
                     val tls = port == 443 && Ip.u8(d, 0) == 0x16
                     if (tls) {
                         // ClientHello birden cok parcada gelebilir: kayit tamamlanana kadar topla
-                        c.soTimeout = 500
+                        c.soTimeout = 3_000
                         try {
                             while (!Desync.tlsRecordComplete(d, d.size) && d.size < 65536) {
                                 val m = cin.read(buf)
@@ -322,20 +376,43 @@ class SocksServer(
 
     /** Ilk istek icin denenecek yontem sirasi: siteye ozel hatirlanan, genel yontem, sonra ByeDPI tarzi liste. */
     private fun attemptPlan(host: String?): List<Method> {
-        val list = LinkedHashSet<Method>()
-        host?.let { siteMethods[it] }?.let { list.add(it) }
-        list.add(method())
-        for (id in Desync.RETRY_ORDER) {
-            val m = Desync.find(id) ?: continue
-            if (!m.needsTtl || hooks.canSetTtl()) list.add(m)
+        val known = host?.let { siteMethods[it] }
+        val general = method()
+        val retries = Desync.RETRY_ORDER.mapNotNull(Desync::find).filter { !it.needsTtl || hooks.canSetTtl() }
+        // Daha once bu sitede basarisiz olanlar sona: her acma denemesi yeni yontemlere ulassin
+        val failed = host?.let { siteFailed[it] } ?: emptySet()
+        val split = LinkedHashSet<Method>()
+        for (m in listOf(general) + retries) if (m != known && m != Desync.PLAIN && m.id !in failed) split.add(m)
+        for (m in listOf(general) + retries) if (m != known && m != Desync.PLAIN) split.add(m)
+        val list = ArrayList<Method>()
+        known?.let { list.add(it) }
+        // Hat bolmeyi bozuyorsa ya da genel yontem buysa once dokunulmamis istek
+        if (known != Desync.PLAIN && (general == Desync.PLAIN || splittingBroken)) list.add(Desync.PLAIN)
+        for (m in split) {
+            // Dokunulmamis istege hep yer kalsin
+            if (list.size < if (Desync.PLAIN in list) MAX_ATTEMPTS else MAX_ATTEMPTS - 1) list.add(m)
+            // Bu hatta bolmenin calistigi henuz hic gorulmediyse ikinci deneme dokunulmamis istek olsun: hat bolmeyi
+            // bozuyorsa her site icin butun yontemlerin zaman asimi beklenmez
+            if (splitWins.get() == 0 && Desync.PLAIN !in list) list.add(Desync.PLAIN)
         }
-        return list.take(MAX_ATTEMPTS)
+        if (Desync.PLAIN !in list) list.add(Desync.PLAIN)
+        return list
     }
 
     private fun remember(host: String?, m: Method) {
         if (host == null) return
         if (siteMethods.size > 4000) siteMethods.clear()
         siteMethods[host] = m
+        siteFailed.remove(host)
+    }
+
+    private fun rememberFailed(host: String?, tried: List<Method>) {
+        if (host == null) return
+        siteMethods.remove(host)
+        if (siteFailed.size > 2000) siteFailed.clear()
+        val all = (siteFailed[host] ?: emptySet()) + tried.map { it.id }
+        // Hepsi denendiyse bastan basla
+        siteFailed[host] = if (Desync.RETRY_ORDER.all { it in all }) emptySet() else all
     }
 
     /**
@@ -349,6 +426,7 @@ class SocksServer(
         val plan = attemptPlan(host).let { if (tls || isSafeHttp(d)) it else it.take(1) }
         var s = s0
         val buf = ByteArray(16384)
+        val tried = ArrayList<Method>()
         for ((i, m) in plan.withIndex()) {
             if (!running) break
             if (i > 0) {
@@ -357,6 +435,7 @@ class SocksServer(
                 open.add(s)
                 retried.incrementAndGet()
             }
+            tried.add(m)
             try {
                 if (tls) Desync.sendTls(s, s.getOutputStream(), d, m, hooks) else Desync.sendHttp(s, s.getOutputStream(), d, m, hooks)
                 val last = i == plan.lastIndex
@@ -366,6 +445,9 @@ class SocksServer(
                 val alert = tls && n > 0 && Ip.u8(buf, 0) == 0x15
                 if (n > 0 && (!alert || last)) {
                     s.soTimeout = 0
+                    if (tls && !alert && host != null) {
+                        if (m == Desync.PLAIN) { if (i > 0) plainWins.incrementAndGet() } else splitWins.incrementAndGet()
+                    }
                     if (i > 0 && !alert) {
                         hooks.log("${host ?: target.address.hostAddress}: ${m.name} ile açıldı (${i + 1}. deneme)")
                         remember(host, m)
@@ -378,7 +460,9 @@ class SocksServer(
             }
         }
         closeQuietly(s); open.remove(s)
-        hooks.log("${host ?: target.address.hostAddress}: hiçbir yöntemle açılamadı")
+        if (!running) return null
+        if (tls) rememberFailed(host, tried)
+        hooks.log("${host ?: target.address.hostAddress}: açılamadı (${tried.size} yöntem denendi)")
         return null
     }
 
@@ -458,7 +542,7 @@ class SocksServer(
                         k.cancel()
                     }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 if (!running) break
             }
         }
@@ -486,7 +570,7 @@ class SocksServer(
                         if (ans == null) { dnsFail.incrementAndGet(); return@execute }
                         dnsOk.incrementAndGet()
                         a.relay.send(ByteBuffer.wrap(wrap(addr, 53, ans, 0, ans.size)), src)
-                    } catch (_: Exception) {
+                    } catch (_: Throwable) {
                     } finally {
                         a.last = System.currentTimeMillis()
                         a.dnsPending.decrementAndGet()
@@ -554,10 +638,11 @@ class SocksServer(
         private const val UDP_IDLE = 180_000
         private const val DNS_ASSOC_IDLE = 3_000
         private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-        private const val MAX_ATTEMPTS = 4
-        private const val TLS_TIMEOUT = 4_000
+        /** Biri her zaman dokunulmamis istek ([Desync.PLAIN]). */
+        private const val MAX_ATTEMPTS = 5
+        private const val TLS_TIMEOUT = 3_500
         private const val HTTP_TIMEOUT = 8_000
-        private const val LAST_TIMEOUT = 15_000
+        private const val LAST_TIMEOUT = 12_000
         private val HTTP_METHODS = setOf("GET ", "POST", "HEAD", "PUT ", "DELE", "OPTI", "PATC", "CONN")
         private val SAFE_HTTP = setOf("GET ", "HEAD", "OPTI")
 

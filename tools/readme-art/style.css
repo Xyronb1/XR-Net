@@ -1,42 +1,39 @@
 /* README gorselleri icin ortak stil (uygulamanin renkleri). */
 :root {
-  --bg: #0e0f17;
-  --card: #181a26;
-  --card2: #1f2232;
-  --line: #2b2f44;
-  --text: #f2f4fa;
-  --muted: #9aa1b8;
-  --ok: #2ee6a0;
-  --ok2: #22d3ee;
-  --bad: #ff5d6c;
-  --warn: #ffc857;
+  --bg: #100f0d;
+  --card: #1a1815;
+  --card2: #24211c;
+  --line: #2c2924;
+  --text: #f4f0e7;
+  --muted: #aca596;
+  --ok: #e6b34c;
+  --ok2: #e6b34c;
+  --bad: #f2836c;
+  --warn: #c98f2b;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--bg); }
 body {
-  font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+  font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   width: 1200px;
   padding: 44px 48px;
   -webkit-font-smoothing: antialiased;
 }
-h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.3px; }
-h1 .grad, .grad {
-  background: linear-gradient(90deg, var(--ok), var(--ok2));
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-}
+h1 { font-size: 30px; font-weight: 600; }
+h1 .grad, .grad { color: var(--ok); }
 .sub { color: var(--muted); font-size: 16px; margin-top: 6px; }
 .card {
-  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 13px;
   padding: 16px 18px;
 }
 .tag {
   display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 1px;
   text-transform: uppercase; padding: 4px 10px; border-radius: 999px;
 }
-.tag.bad { color: var(--bad); background: rgba(255, 93, 108, .12); }
-.tag.ok { color: var(--ok); background: rgba(46, 230, 160, .12); }
-.tag.info { color: var(--ok2); background: rgba(34, 211, 238, .12); }
+.tag.bad { color: var(--bad); background: rgba(242, 131, 108, .12); }
+.tag.ok { color: var(--ok); background: rgba(230, 179, 76, .12); }
+.tag.info { color: var(--ok2); background: rgba(230, 179, 76, .12); }
 .mono { font-family: "Cascadia Mono", Consolas, monospace; }
 .muted { color: var(--muted); }
 svg.ic { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.8;

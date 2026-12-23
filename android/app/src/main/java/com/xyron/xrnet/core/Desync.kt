@@ -19,6 +19,8 @@ interface NetHooks {
     fun lineDns(): List<InetAddress> = emptyList()
     /** TLS sertifikasi [host] icin gecerli mi. */
     fun verifyTls(host: String, session: SSLSession): Boolean = true
+    /** Cagiran is parcacigina yuksek oncelik verir: oyun paketleri telefon doluyken de beklemesin. */
+    fun realtime() {}
     fun log(msg: String) {}
 }
 

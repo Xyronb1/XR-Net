@@ -5,6 +5,10 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.system.Os
+import android.system.OsConstants
+import com.xyron.xrnet.core.Ping
 import com.xyron.xrnet.core.SocksServer
 import com.xyron.xrnet.core.TProxyService
 import java.io.File
@@ -38,12 +42,39 @@ class Tunnel(private val service: VpnService, private val srv: SocksServer, priv
             return "VPN açılamadı (${e.message ?: e.javaClass.simpleName})"
         } ?: return "VPN izni yok ya da başka bir VPN açık"
         pfd = fd
-        if (!hev.TProxyStartService(cfg.absolutePath, fd.fd)) {
+        // Motorun is parcacigi onceligi cagirandan alir: telefon doluyken (oyun, guncelleme) paketler beklemesin
+        val tid = Process.myTid()
+        val old = Process.getThreadPriority(tid)
+        val started = try {
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) } catch (_: Exception) {}
+            hev.TProxyStartService(cfg.absolutePath, fd.fd)
+        } finally {
+            try { Process.setThreadPriority(old) } catch (_: Exception) {}
+        }
+        if (!started) {
             close()
             return "Tünel motoru başlatılamadı"
         }
+        pinging = startPing(fd.fd)
         return null
     }
+
+    /** Ping gecisini acar; cihaz ping soketine izin vermezse sadece ping calismaz, baska bir seyi etkilemez. */
+    private fun startPing(tun: Int): Boolean {
+        val fd = try { Os.socket(OsConstants.AF_INET, OsConstants.SOCK_DGRAM, OsConstants.IPPROTO_ICMP) } catch (_: Exception) { return false }
+        return try {
+            val own = ParcelFileDescriptor.dup(fd)
+            if (service.protect(own.fd)) Ping.nativeStart(own.detachFd(), tun) else { own.close(); false }
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { Os.close(fd) } catch (_: Exception) {}
+        }
+    }
+
+    /** Ping atan uygulamalar calisiyor mu (Gunluk icin). */
+    var pinging = false
+        private set
 
     private fun build(setup: TunnelSetup): VpnService.Builder {
         val b = service.Builder()
@@ -64,6 +95,7 @@ class Tunnel(private val service: VpnService, private val srv: SocksServer, priv
     private fun config(mtu: Int) = """
         tunnel:
           mtu: $mtu
+          icmp: 'reply'
           offload:
             tso: false
             uso: false
@@ -72,12 +104,16 @@ class Tunnel(private val service: VpnService, private val srv: SocksServer, priv
           port: ${srv.port}
           address: 127.0.0.1
           udp: 'udp'
+          pipeline: true
           username: '$user'
           password: '$pass'
         misc:
-          connect-timeout: 10000
-          tcp-read-write-timeout: 300000
-          udp-read-write-timeout: 60000
+          connect-timeout: 30000
+          tcp-read-write-timeout: $TCP_IDLE_MS
+          udp-read-write-timeout: 180000
+          udp-recv-buffer-size: 4194304
+          udp-copy-buffer-nums: 32
+          task-stack-size: 131072
           log-file: '${logFile.absolutePath}'
           log-level: error
     """.trimIndent() + "\n"
@@ -101,6 +137,7 @@ class Tunnel(private val service: VpnService, private val srv: SocksServer, priv
     fun close() {
         val fd = pfd ?: return
         pfd = null
+        if (pinging) { pinging = false; Ping.nativeStop() }
         val t = Thread({ hev.TProxyStopService() }, "xr-hev-stop").apply { isDaemon = true; start() }
         var interrupted = false
         try { t.join(STOP_TIMEOUT_MS) } catch (_: InterruptedException) {
@@ -119,6 +156,11 @@ class Tunnel(private val service: VpnService, private val srv: SocksServer, priv
         /** Tunelin icindeki sahte DNS adresi: sorgulari proxy cevaplar. */
         const val DNS = "10.111.0.2"
         private const val STOP_TIMEOUT_MS = 4_000L
+        /**
+         * Veri akmayan TCP baglantisi bu kadar yasar. Bildirim ve mesaj baglantilari (FCM, WhatsApp) 15-28 dakikada
+         * bir konusur; motorun 5 dakikalik varsayilani onlari surekli kopariyordu.
+         */
+        private const val TCP_IDLE_MS = 3_600_000
 
         val SETUPS = listOf(
             TunnelSetup(8500, true, "standart"),

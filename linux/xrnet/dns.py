@@ -1,20 +1,32 @@
 """DNS: zehirlenmemis cozumleme ve DNS yonlendirici.
 
 GoodbyeDPI'in --dns-addr 77.88.8.8 --dns-port 1253 secenegi gibi, sistemin 53. porta giden DNS
-sorgulari guvenlik duvariyla buraya yonlendirilir ve Yandex'in 1253 portuna (saglayici bu portu
-kurcalamaz) iletilir. Listedeki sitelerin cevaplarindaki IP'ler, sadece o IP'lere hile uygulansin
+sorgulari guvenlik duvariyla buraya yonlendirilir ve 53 disi porttan dinleyen bir DNS'e (saglayici bu
+portlari kurcalamaz) iletilir. Listedeki sitelerin cevaplarindaki IP'ler, sadece o IP'lere hile uygulansin
 diye guvenlik duvarina bildirilir.
 """
 import os
 import random
+import select
 import socket
 import struct
 import threading
+import time
 
 from . import common
 from .common import log
 
 YANDEX = [("77.88.8.8", 1253), ("77.88.8.1", 1253)]
+QUAD9 = [("9.9.9.10", 9953), ("149.112.112.10", 9953)]      # filtresiz Quad9
+# OpenDNS sorana YAKIN sunucuyu dondurur. Quad9 ve Yandex oyle yapmadigi icin Roblox resimleri, TikTok, Steam 10 ms
+# yerine 50-75 ms uzaktaki sunuculardan geliyordu (2026-12-23 olcumu); onlar yedek.
+OPENDNS = [("208.67.222.222", 443), ("208.67.220.220", 443)]
+AUTO = [OPENDNS[0], QUAD9[0], OPENDNS[1], YANDEX[0]]        # uc ayri sirket: biri kapaliysa digeri
+# Bir sunucu adi eksik cozerse sorulacaklar (53 disi port: saglayici araya giremez)
+SECOND_OPINION = OPENDNS + QUAD9
+HEDGE = 0.25            # bir sunucu bu kadar surede cevap vermezse siradaki de sorulur (sn)
+CACHE_MAX, CACHE_TTL_MIN, CACHE_TTL_MAX, CACHE_STALE = 2000, 30, 900, 3600
+CACHE_GRACE = 300       # omru yeni biten cevap bu sure boyunca hemen verilir, tazesi arkadan sorulur (sn)
 
 
 def parse_upstream(text):
@@ -119,24 +131,115 @@ def answer_ips(buf):
     return out
 
 
+def with_ttl(buf, ttl):
+    """Cevabin kopyasi; kayit omurleri en cok ttl saniye."""
+    out = bytearray(buf)
+    try:
+        qd, an = struct.unpack_from("!HH", buf, 4)
+        off = 12
+        for _ in range(qd):
+            off = _skip_name(buf, off) + 4
+        for _ in range(an):
+            off = _skip_name(buf, off)
+            _t, _c, old, rlen = struct.unpack_from("!HHIH", buf, off)
+            struct.pack_into("!I", out, off + 4, min(old, ttl))
+            off += 10 + rlen
+    except (IndexError, struct.error):
+        pass
+    return bytes(out)
+
+
+def min_ttl(buf):
+    """Cevap kayitlarinin en kisa omru (sn); kayit yoksa ya da okunamazsa 0."""
+    try:
+        qd, an = struct.unpack_from("!HH", buf, 4)
+        off, ttls = 12, []
+        for _ in range(qd):
+            off = _skip_name(buf, off) + 4
+        for _ in range(an):
+            off = _skip_name(buf, off)
+            _t, _c, ttl, rlen = struct.unpack_from("!HHIH", buf, off)
+            ttls.append(ttl)
+            off += 10 + rlen
+        return min(ttls) if ttls else 0
+    except (IndexError, struct.error):
+        return 0
+
+
+def dangling(resp):
+    """Eksik cevap: A sorgusuna takma ad (CNAME) donmus ama IP yok. Yandex, Roblox'un resim sunucusuna
+    (tr.rbxcdn.com) boyle cevap verdigi icin resimler yuklenmiyordu."""
+    if resp is None or resp[3] & 0x0F != 0 or resp[2] & 0x02:
+        return False
+    return struct.unpack_from("!H", resp, 6)[0] > 0 and question_name(resp)[1] == 1 and not answer_ips(resp)
+
+
+def _answered(resp):
+    """Tam sonuc mu: NOERROR ya da 'boyle bir site yok'. SERVFAIL/REFUSED ve eksik cevapta digerine sorulur."""
+    return resp is not None and resp[3] & 0x0F in (0, 3) and not dangling(resp)
+
+
 def exchange(query, upstreams, timeout=2.0):
-    """Sorguyu sirayla ust sunuculara yollar; ilk gecerli cevabi dondurur (yoksa None)."""
-    txid = query[:2]
-    for host, port in upstreams:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            common.mark_socket(s)
-            s.settimeout(timeout)
-            s.sendto(query, (host, port))
-            while True:
-                data, src = s.recvfrom(4096)
-                if src[0] == host and len(data) >= 12 and data[:2] == txid:
+    """Sorguyu sunuculara kademeli yollar (biri gecikirse digeri de sorulur); ilk gecerli cevap kazanir.
+
+    Hepsi hata dondurduyse hata cevabini, hepsi sustuysa None dondurur. timeout toplam suredir.
+    """
+    txid, pending, socks, refused = query[:2], list(upstreams), {}, None
+    start = time.monotonic()
+    next_send = start
+    try:
+        while True:
+            now = time.monotonic()
+            if now - start >= timeout:
+                return refused
+            if pending and (now >= next_send or not socks):
+                host, port = pending.pop(0)
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    common.mark_socket(s)
+                    s.setblocking(False)
+                    s.sendto(query, (host, port))
+                    socks[s] = host
+                except OSError:
+                    s.close()
+                    continue
+                next_send = now + HEDGE
+            if not socks and not pending:
+                return refused
+            end = start + timeout
+            wait = max(0.0, (min(end, next_send) if pending else end) - time.monotonic())
+            for s in select_readable(list(socks), wait):
+                try:
+                    data, src = s.recvfrom(4096)
+                except OSError:
+                    socks.pop(s)
+                    s.close()
+                    continue
+                if src[0] != socks[s] or len(data) < 12 or data[:2] != txid:
+                    continue
+                if _answered(data):
                     return data
-        except OSError:
-            continue
-        finally:
+                refused = data
+                socks.pop(s)
+                s.close()
+    finally:
+        for s in socks:
             s.close()
-    return None
+
+
+def select_readable(socks, timeout):
+    """Okunabilir soketler; poll() 1024 dosya tanimlayici sinirina takilmaz (select'te sinir var)."""
+    if hasattr(select, "poll"):
+        p, by_fd = select.poll(), {}
+        for s in socks:
+            p.register(s.fileno(), select.POLLIN | select.POLLPRI)
+            by_fd[s.fileno()] = s
+        return [by_fd[fd] for fd, _ in p.poll(timeout * 1000)]
+    if not socks:
+        time.sleep(timeout)
+        return []
+    r, _, x = select.select(socks, [], socks, timeout)
+    return list(set(r) | set(x))
 
 
 def resolve(host, upstreams, timeout=2.0, v6=False):
@@ -164,12 +267,85 @@ class Forwarder(object):
 
     def __init__(self, port=common.DNS_PORT):
         self.port = port
-        self.upstreams = list(YANDEX)
+        self.upstreams = list(AUTO)
         self.watch = []                 # IP'si ogrenilecek alan adlari
         self.on_ips = None              # callback(list of ip)
         self.socks = []
         self.sem = threading.BoundedSemaphore(128)
         self.running = False
+        self.fallback = system_upstreams    # asil sunucular susarsa sorulacaklar
+        self.cache = {}                     # soru -> (cevap, taze_bitis, eski_bitis)
+        self.cache_lock = threading.Lock()
+        self.asking = {}                    # su an sorulan soru -> bitince kurulan Event
+
+    def clear_cache(self):
+        with self.cache_lock:
+            self.cache.clear()
+
+    def answer(self, data):
+        """Onbellekten ya da sunuculardan cevap; kaynaklar bir an susarsa suresi gecmis cevap verilir."""
+        key, now = data[2:], time.monotonic()
+        with self.cache_lock:
+            hit = self.cache.get(key)
+            if hit and now < hit[1]:
+                return data[:2] + with_ttl(hit[0], int(hit[1] - now) + 1)[2:]
+            waiting = self.asking.get(key)
+            if waiting is None:
+                self.asking[key] = threading.Event()
+        if hit and now < hit[1] + CACHE_GRACE:
+            # Omru yeni bitti: uygulama beklemesin, tazesi arkadan gelsin
+            if waiting is None:
+                t = threading.Thread(target=self._lookup, args=(data, key, hit))
+                t.daemon = True
+                t.start()
+            return data[:2] + with_ttl(hit[0], 5)[2:]
+        if waiting is not None:
+            # Ayni soru zaten soruluyor: ikinci kez disari gitmesin
+            waiting.wait(4.5)
+            with self.cache_lock:
+                hit = self.cache.get(key)
+            if hit and time.monotonic() < hit[1]:
+                return data[:2] + hit[0][2:]
+            return self._ask(data, key, hit)
+        return self._lookup(data, key, hit)
+
+    def _lookup(self, data, key, hit):
+        try:
+            return self._ask(data, key, hit)
+        finally:
+            with self.cache_lock:
+                done = self.asking.pop(key, None)
+            if done:
+                done.set()
+
+    def _ask(self, data, key, hit):
+        now = time.monotonic()
+        stale = data[:2] + with_ttl(hit[0], 5)[2:] if hit and now < hit[2] else None
+        ups = list(self.upstreams)
+        resp = exchange(data, ups, 2.0)
+        if dangling(resp):
+            full = exchange(data, [u for u in SECOND_OPINION if u not in ups], 1.5)
+            if _answered(full):
+                resp = full
+            elif stale:
+                return stale
+        elif not _answered(resp):
+            if stale:
+                return stale
+            name, _ = question_name(data)
+            # Listedeki siteye yedekten sorulmaz: saglayicinin DNS'i sahte adres verir, o da ogrenilirdi
+            if not (name and common.host_in_list(name, self.watch)):
+                spare = [u for u in list(self.fallback()) + [("1.1.1.1", 53)] if u not in ups]
+                resp = exchange(data, list(dict.fromkeys(spare)), 2.0) or resp
+            if not _answered(resp):
+                return resp
+        ttl = min_ttl(resp)
+        if ttl > 0 and not resp[2] & 0x02:      # kesik (TC) cevap saklanmaz: soru TCP'den tekrar gelir
+            with self.cache_lock:
+                if len(self.cache) >= CACHE_MAX:
+                    self.cache.clear()
+                self.cache[key] = (resp, now + max(CACHE_TTL_MIN, min(ttl, CACHE_TTL_MAX)), now + CACHE_STALE)
+        return resp
 
     def start(self):
         for fam, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
@@ -206,7 +382,7 @@ class Forwarder(object):
 
     def _handle(self, s, data, addr):
         try:
-            resp = exchange(data, list(self.upstreams), 2.0)
+            resp = self.answer(data)
             if resp is None:
                 return
             name, _ = question_name(data)

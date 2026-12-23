@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, common, desync, dns, service, sysdns, tweaks
+from . import VERSION, common, desync, dns, linemon, service, sysdns, tweaks
 from .common import log
 
 WEB_DIR = os.path.join(common.APP_DIR, "web")
@@ -33,6 +33,7 @@ class App(object):
 
     def __init__(self, store, engine, speed, token):
         self.store, self.engine, self.speed, self.token = store, engine, speed, token
+        self.line = linemon.LineMonitor()
         self._tw_cache = (0, None)
         self._pin_cache = (0, None)
         self._dns_cache = (0, None)
@@ -72,6 +73,7 @@ class App(object):
         with self.store.lock:
             cfg = json.loads(json.dumps(self.store.config))
         return {"version": VERSION, "engine": self.engine.snapshot(), "speed": self.speed.snapshot(),
+                "line": self.line.snapshot(),
                 "tweaks": self.tweak_status(), "sysdns": self.sysdns_status(), "config": cfg, "pinned": self.pinned(),
                 "profiles": [{"id": p[0], "name": p[1], "desc": desync.describe(p[2]), "dns": p[3]}
                              for p in desync.PROFILES],

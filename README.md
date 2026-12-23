@@ -43,10 +43,12 @@
 
 Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, anlaşılmaz parametreler ve "hangisi bende çalışıyor?" denemeleriyle gelir. XR Net bu işi tek pencereye indirir:
 
-- **Tek tuş.** `AÇ`'a basarsın; XR Net senin hattında çalışan yöntemi gerçek bağlantı testiyle kendisi bulur ve hatırlar.
+- **Tek tuş.** **Aç**'a basarsın; XR Net senin hattında çalışan yöntemi gerçek bağlantı testiyle kendisi bulur ve hatırlar.
 - **Ayar bilmen gerekmez.** Profil seçimi, DNS yönlendirmesi ve hız ayarları otomatik. İsteyen her şeyi elle de seçebilir.
 - **Görünmeden çalışır.** Pencereyi kapatınca tepside (Linux'ta serviste) çalışmaya devam eder; bilgisayar açılınca erişimi kendisi açar.
-- **Kendini toparlar.** (Windows) Açıkken bağlantıyı 30 saniyede bir kontrol eder. İnternet gidip gelirse, bilgisayar uykudan dönerse, DNS takılırsa ya da GoodbyeDPI kapanırsa kendiliğinden düzeltir; Wi-Fi geç bağlansa bile gelince otomatik açılır.
+- **Kayıp vermez, veriyorsa gösterir.** Pencerede son bir dakikanın gerçek gecikmesi ve paket kaybı durur. Bağlantı geciktiğinde çalışan bağlantı kesilmez, yedek yöntem onunla yarışır.
+- **Kendini toparlar.** Açıkken bağlantıyı düzenli kontrol eder. İnternet gidip gelirse, bilgisayar uykudan dönerse ya da DNS takılırsa kendiliğinden düzeltir; Wi-Fi geç bağlansa bile gelince otomatik açılır.
+- **Roblox görselleri yüklenir.** Oyun simgeleri ve avatarlar (`rbxcdn.com`), bazı DNS sunucuları bu adı eksik çözdüğü için boş kalabiliyordu; XR Net eksik cevap veren sunucuyu kullanmaz.
 - **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
 - **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
 - **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.
@@ -59,12 +61,12 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/windows-erisim.png" alt="Windows: erişim açık" /><p align="center"><sub><b>Erişim</b>: tek tuş, bağlantı durumu ve test siteleri</sub></p></td>
-<td width="50%"><img src="assets/readme/windows-hizlandir.png" alt="Windows: hızlandırma ayarları" /><p align="center"><sub><b>Hızlandır</b>: hız testi ve 35 ağ ayarı</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-erisim.png" alt="Windows: erişim açık" /><p align="center"><sub><b>Bağlantı</b>: tek tuş, hattın gecikmesi ve kaybı, test siteleri</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-hizlandir.png" alt="Windows: hızlandırma ayarları" /><p align="center"><sub><b>Hız</b>: hız testi ve 35 ağ ayarı</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/readme/windows-gelismis.png" alt="Windows: gelişmiş ayarlar" /><p align="center"><sub><b>Gelişmiş</b>: otomatik, profil seçimi ya da özel parametre</sub></p></td>
-<td width="50%"><img src="assets/readme/windows-gunluk.png" alt="Windows: günlük" /><p align="center"><sub><b>Günlük</b>: ne denendi, ne çalıştı</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-gelismis.png" alt="Windows: gelişmiş ayarlar" /><p align="center"><sub><b>Ayarlar</b>: otomatik, profil seçimi ya da özel parametre</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-kapali.png" alt="Windows: kapalı" /><p align="center"><sub>Kapalıyken şalter açık durur</sub></p></td>
 </tr>
 </table>
 
@@ -72,13 +74,17 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/linux-erisim.png" alt="Linux: erişim açık" /><p align="center"><sub><b>Erişim</b>: aynı arayüz, tarayıcı penceresinde</sub></p></td>
-<td width="50%"><img src="assets/readme/linux-hizlandir.png" alt="Linux: hızlandırma ayarları" /><p align="center"><sub><b>Hızlandır</b>: 35 Linux ağ ayarı</sub></p></td>
+<td width="50%"><img src="assets/readme/linux-erisim.png" alt="Linux: erişim açık" /><p align="center"><sub><b>Bağlantı</b>: aynı arayüz, tarayıcı penceresinde</sub></p></td>
+<td width="50%"><img src="assets/readme/linux-hizlandir.png" alt="Linux: hızlandırma ayarları" /><p align="center"><sub><b>Hız</b>: hız testi ve 35 Linux ağ ayarı</sub></p></td>
 </tr>
 <tr>
 <td colspan="2" align="center"><img src="assets/readme/linux-terminal.png" alt="Linux: terminalden kullanım" width="70%" /><p align="center"><sub>Terminalden de kullanılabilir: <code>xrnet status</code>, <code>xrnet on</code>, <code>xrnet off</code></sub></p></td>
 </tr>
 </table>
+
+### Android
+
+<img src="assets/readme/android.png" alt="Android: kapalı, açık, hız testi ve ayarlar" width="100%" />
 
 <br />
 
@@ -95,7 +101,7 @@ XR Net bu ilk paketi filtrenin okuyamayacağı şekilde gönderir: paketi site a
 > [!NOTE]
 > XR Net trafiği başka bir sunucuya taşımaz; bu bir VPN değildir. Bağlantıların doğrudan siteye gider, IP adresin değişmez ve hızın düşmez. Yalnızca ilk paketlerin şekli değişir.
 
-### `AÇ`'a bastığında ne olur?
+### Aç'a bastığında ne olur?
 
 <img src="assets/readme/akis.png" alt="Bağlantı akışı: son profil, bağlantı testi, sonuç, arka plan" width="100%" />
 
@@ -111,7 +117,7 @@ XR Net bu ilk paketi filtrenin okuyamayacağı şekilde gönderir: paketi site a
 | | Windows | Linux |
 |---|---|---|
 | **Paket işleme** | [GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) 0.2.3 + [WinDivert](https://github.com/basil00/WinDivert) sürücüsü, exe'nin içine gömülü | Yerel aracı (şeffaf proxy) + nftables / iptables yönlendirmesi |
-| **DNS** | GoodbyeDPI DNS yönlendirmesi → Yandex `77.88.8.8:1253` | Yerel DNS yönlendirici → Yandex `77.88.8.8:1253` |
+| **DNS** | GoodbyeDPI DNS yönlendirmesi → OpenDNS, Quad9 ya da Yandex (53 dışı port; tam cevap veren seçilir) | Yerel DNS yönlendirici → OpenDNS + Quad9, yedekte Yandex (53 dışı port) |
 | **Arayüz** | Yerel WinForms penceresi + tepsi simgesi | `127.0.0.1:47820` adresinde yerel web arayüzü + `xrnet` komutu |
 | **Açılışta başlama** | Görev Zamanlayıcı görevi (UAC sormadan, tepside) | systemd, OpenRC, runit ya da SysV servisi |
 | **Hızlandırma** | netsh, kayıt defteri, güç planı (35 ayar) | sysctl (35 ayar), kalıcı dosya `/etc/sysctl.d/99-xrnet.conf` |
@@ -245,17 +251,17 @@ curl -fLO https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.apk &
 
 | Ne yapmak istiyorsun? | Nasıl? |
 |---|---|
-| Erişimi aç / kapat | Ortadaki büyük tuşa bas |
-| Başka siteler de açılsın | **Açılmayan siteler** kutusuna ekle (virgülle ayır), **Kaydet** |
+| Erişimi aç / kapat | **Aç** düğmesine ya da şaltere bas |
+| Başka siteler de açılsın | **Sende açılmayan siteler** kutusuna ekle (virgülle ayır), **Kaydet** |
 | Pencereyi gizle | Sağ üstteki **X**: uygulama kapanmaz, sağ alttaki gizli simgelere (^) iner |
 | Açılışta başlamasın | Üstteki **Başlangıçta sabit** yazısına tıkla |
-| İnterneti hızlandır | **Hızlandır** → **HEPSİNİ UYGULA** (ya da tek tek seç) |
-| Ayarları eski haline getir | **Hızlandır** → **Geri al** |
-| Profili elle seç | **Gelişmiş** → **Profil seç**; GoodbyeDPI'ın 41 seçeneği **Özel** sekmesinde |
+| İnterneti hızlandır | **Hız** → **Hepsini uygula** |
+| Ayarları eski haline getir | **Hız** → **Geri al** |
+| Profili elle seç | **Ayarlar** → **Profil seç**; GoodbyeDPI'ın 41 seçeneği **Özel** sekmesinde |
 
 ### Linux
 
-Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açman yeterli. **Hızlandır** sayfasındaki **Cloudflare DNS** anahtarı bilgisayarın DNS'ini 1.1.1.1 / 1.0.0.1 yapar; kapatınca ya da XR Net'i kaldırınca eski DNS aynen geri gelir. Terminalden de yönetebilirsin:
+Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açman yeterli. **Hız** sayfasında her ayarın şalteri o ayarı hemen uygular ya da geri alır. Aynı sayfadaki **Cloudflare DNS** anahtarı bilgisayarın DNS'ini 1.1.1.1 / 1.0.0.1 yapar; kapatınca ya da XR Net'i kaldırınca eski DNS aynen geri gelir. Terminalden de yönetebilirsin:
 
 | Komut | Ne yapar? |
 |---|---|
@@ -271,14 +277,17 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 
 | Ne yapmak istiyorsun? | Nasıl? |
 |---|---|
-| Erişimi aç / kapat | **Erişim** sekmesindeki büyük tuşa bas. İlk seferde Android "bağlantı isteği" (VPN izni) sorar; **Tamam** de |
-| Bildirim panelinden aç / kapat | Uygulamada **Hızlı ayarlara ekle → EKLE** (Android 13+ tek dokunuş). Eski sürümlerde: paneli iki kez aşağı çek → kalem simgesi → **XR Net**'i sürükle. Sonra uçak modu gibi tek dokunuşla açılıp kapanır (Android 7+) |
+| Erişimi aç / kapat | **Bağlantı** sekmesinde **Aç**'a bas. İlk seferde Android "bağlantı isteği" (VPN izni) sorar; **Tamam** de |
+| Bildirim panelinden aç / kapat | **Ayarlar → Bildirim paneli düğmesi → Ekle** (Android 13+ tek dokunuş). Eski sürümlerde: paneli iki kez aşağı çek → kalem simgesi → **XR Net**'i sürükle. Sonra uçak modu gibi tek dokunuşla açılıp kapanır (Android 7+) |
+| Ana ekrandan aç / kapat | **Ayarlar → Ana ekran widget'ı → Ekle** |
+| Arka planda kapanmasın | **Ayarlar → Pil kısıtlaması**: telefonun XR Net'i uyutmasını engeller |
+| Telefon açılınca başlasın | **Ayarlar → Telefon açılınca başlat** |
 | Durumu gör | Açıkken bildirimde **DPI açık** ve kullanılan yöntem yazar; **Kapat** düğmesiyle kapatılır |
 | Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
-| Başka siteler de denensin | **Açılmayan siteler** kutusuna yaz (virgülle ayır) |
-| Yöntemi elle seç | **Yöntem** listesinden seç; varsayılan **Otomatik** çalışanı kendisi bulur |
+| Başka siteler de denensin | **Ayarlar → Sende açılmayan siteler** kutusuna yaz (virgülle ayır) |
+| Yöntemi elle seç | **Ayarlar → Yöntem**: **Otomatik seç** kapatılınca liste açılır; varsayılan otomatik çalışanı kendisi bulur |
 | Koyu / açık tema | **Görünüm**: Sistem, Koyu ya da Açık |
-| Hızını ölç | **Hız testi** sekmesi → **HIZ TESTİ** (ping, jitter, indirme, yükleme) |
+| Hızını ölç | **Hız** sekmesi → **Hızı ölç** (gecikme, dalgalanma, indirme, yükleme) |
 | Ne olduğunu gör | **Günlük** sekmesi |
 
 **Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında ByeDPI'daki **OOB** (TCP acil baytı) teknikleri de var.
@@ -396,10 +405,10 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 ## ✦ Güvenlik ve gizlilik
 
 - **Veri toplanmaz.** XR Net hesap istemez, kullanım istatistiği göndermez, reklam içermez.
-- **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için Yandex DNS, sağlayıcı adını göstermek için `ip-api.com` ve yalnızca sen başlatırsan hız testi için Cloudflare.
+- **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için OpenDNS, Quad9 ya da Yandex DNS, pencere açıkken gecikme ölçümü için `1.1.1.1` ve `8.8.8.8` adreslerine ping, sağlayıcı adını göstermek için `ip-api.com` ve yalnızca sen başlatırsan hız testi için Cloudflare.
 - **Linux arayüzü** sadece `127.0.0.1` adresinden açılır; her istek kurulumda oluşturulan erişim anahtarıyla doğrulanır ve yabancı adreslerden gelen istekler reddedilir.
 - **Windows'ta** GoodbyeDPI dosyaları, yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
-- **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu ve bildirim izni ister.
+- **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu, bildirim, arka planda çalışma (pil kısıtlaması) ve telefon açılınca başlama izinlerini kullanır; son ikisi isteğe bağlıdır.
 - **İndirme doğrulaması:** PowerShell kurulum komutu, indirdiği dosyanın SHA-256 özetini sürüm sayfasındaki değerle karşılaştırır; tutmazsa dosyayı çalıştırmaz.
 
 > [!WARNING]
@@ -409,7 +418,7 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 
 ## ✦ Kaldırma
 
-**Windows:** Uygulamada üstteki **Başlangıçta sabit** yazısına tıklayıp sabitlemeyi kaldır, **Hızlandır → Geri al** ile ayarları eski haline getir, sonra `C:\Program Files\XR Net` klasörünü sil.
+**Windows:** Uygulamada üstteki **Başlangıçta sabit** yazısına tıklayıp sabitlemeyi kaldır, **Hız → Geri al** ile ayarları eski haline getir, sonra `C:\Program Files\XR Net` klasörünü sil.
 
 **Linux:** Tek komut; servisi durdurur, ağ ayarlarını ilk değerlerine döndürür ve tüm dosyaları siler:
 
@@ -432,7 +441,7 @@ Hayır. Trafiğin hiçbir aracı sunucuya gitmez; doğrudan sitenin kendisine ba
 <details>
 <summary><b>Hangi siteler açılır?</b></summary>
 <br />
-DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. Varsayılan test siteleri <code>discord.com</code> ve <code>roblox.com</code>'dur; açılmasını istediğin diğer siteleri <b>Açılmayan siteler</b> kutusuna ekleyebilirsin. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
+DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. Varsayılan test siteleri <code>discord.com</code> ve <code>roblox.com</code>'dur; açılmasını istediğin diğer siteleri <b>Sende açılmayan siteler</b> kutusuna ekleyebilirsin. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
 </details>
 
 <details>

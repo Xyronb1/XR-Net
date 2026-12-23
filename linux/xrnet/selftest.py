@@ -1,4 +1,5 @@
 """Kendi kendini test: paket bolme, DNS, kurallar, ayarlar, API. --live ile gercek siteler de denenir."""
+import errno
 import json
 import os
 import socket
@@ -145,9 +146,337 @@ def offline():
                                                           "0.0.0.0", "1.2.3.4 }; flush ruleset", "x")),
           "Hedef IP dogrulama (ozel/yerel/enjeksiyon reddi)")
 
+    dns_test()
+    proxy_test()
+    line_test()
+    watch_test()
     tweak_test()
     sysdns_test()
     api_test()
+
+
+def _udp_dns(reply):
+    """Yerel DNS sunucusu: reply(sorgu) cevabi dondurur, None ise susar. (soket, sayac) verir."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    count = [0]
+
+    def loop():
+        while True:
+            try:
+                q, addr = s.recvfrom(4096)
+                count[0] += 1
+                r = reply(q)
+                if r:
+                    s.sendto(r, addr)
+            except OSError:
+                return
+    t = threading.Thread(target=loop)
+    t.daemon = True
+    t.start()
+    return s, count
+
+
+def _dns_answer(q, ip, ttl=300):
+    return (q[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:] + b"\xc0\x0c\x00\x01\x00\x01" +
+            struct.pack("!IH", ttl, 4) + socket.inet_aton(ip))
+
+
+def dns_test():
+    silent, _ = _udp_dns(lambda q: None)
+    good, asked = _udp_dns(lambda q: _dns_answer(q, "1.2.3.4"))
+    refuse, _ = _udp_dns(lambda q: q[:2] + b"\x81\x85" + q[4:])
+    up = [s.getsockname() for s in (silent, good, refuse)]
+    try:
+        _, q = dns.build_query("ornek.test")
+        t0 = time.monotonic()
+        r = dns.exchange(q, [up[0], up[1]], 2.0)
+        took = time.monotonic() - t0
+        check(r is not None and took < 1.0, "Susan DNS digerini bekletmedi (%.2f sn)" % took)
+        check(dns.exchange(q, [up[2], up[1]], 2.0) == _dns_answer(q, "1.2.3.4"), "REFUSED diyen DNS atlandi")
+
+        alias, _ = _udp_dns(lambda q: q[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:] +
+                            b"\xc0\x0c\x00\x05\x00\x01\x00\x00\x00\x14\x00\x02\xc0\x12")
+        old, dns.SECOND_OPINION = dns.SECOND_OPINION, [up[1]]
+        f = dns.Forwarder(0)
+        f.upstreams = [alias.getsockname()]
+        check(dns.answer_ips(f.answer(q) or b"") == [("1.2.3.4", 300)], "IP'siz (eksik) cevap baska DNS'ten tamamlandi")
+        dns.SECOND_OPINION = [up[0]]
+        f.clear_cache()
+        check(dns.dangling(f.answer(q)), "Tamamlayan yoksa eldeki cevap verildi")
+        dns.SECOND_OPINION = old
+        alias.close()
+
+        f = dns.Forwarder(0)
+        f.upstreams, f.fallback, f.watch = [up[0]], lambda: [up[1]], ["engelli.test"]
+        check(dns.answer_ips(f.answer(q) or b"") == [("1.2.3.4", 300)], "Asil DNS susunca yedekten cevap geldi")
+        n = asked[0]
+        _, q2 = dns.build_query("ornek.test")
+        r = f.answer(q2)
+        check(asked[0] == n and r[:2] == q2[:2], "Ayni soru onbellekten cevaplandi")
+        _, qb = dns.build_query("cdn.engelli.test")
+        spare = asked[0]
+        check(f.answer(qb) is None and asked[0] == spare, "Listedeki site yedek DNS'e sorulmadi")
+        with f.cache_lock:
+            for k, (a, _fresh, stale) in list(f.cache.items()):
+                f.cache[k] = (a, 0, stale)
+        f.fallback = lambda: []
+        check(dns.answer_ips(f.answer(q) or b"") == [("1.2.3.4", 5)], "Kaynaklar susunca eski cevap verildi")
+        with f.cache_lock:
+            for k, (a, _fresh, stale) in list(f.cache.items()):
+                f.cache[k] = (a, time.monotonic() - 1, stale)
+        f.upstreams, n, t0 = [up[1]], asked[0], time.monotonic()
+        check(dns.answer_ips(f.answer(q) or b"") == [("1.2.3.4", 5)] and time.monotonic() - t0 < 0.05,
+              "Omru yeni biten cevap bekletmeden verildi")
+        time.sleep(0.4)
+        check(asked[0] == n + 1 and dns.answer_ips(f.answer(q) or b"")[0][1] > 200, "Tazesi arkadan alindi")
+        f.clear_cache()
+        n, got = asked[0], []
+        ts = [threading.Thread(target=lambda: got.append(f.answer(q))) for _ in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        check(len([g for g in got if g]) == 8 and asked[0] - n <= 2, "Ayni anda gelen ayni soru tekrar sorulmadi (%d)" % (asked[0] - n))
+    finally:
+        for s in (silent, good, refuse):
+            s.close()
+
+
+def proxy_test():
+    """DPI taklidi: tek kayitta gelen ClientHello kesilir/yutulur, bolunmus olan cevaplanir."""
+    from . import proxy
+    hello = client_hello("discord.com")
+    mode = ["cut"]
+    seen = []
+    ls = socket.socket()
+    ls.bind(("127.0.0.1", 0))
+    ls.listen(16)
+
+    def serve(c):
+        try:
+            data = b""
+            c.settimeout(0.3)
+            try:
+                while len(data) < len(hello):
+                    more = c.recv(16384)
+                    if not more:
+                        break
+                    data += more
+            except socket.timeout:
+                pass
+            seen.append(data)
+            if mode[0] == "slow":
+                time.sleep(1.2)
+                c.sendall(b"\x16\x03\x03\x00\x01\x02")
+            elif len(records(data)[0]) > 1:
+                c.sendall(b"\x16\x03\x03\x00\x01\x02")
+            elif mode[0] == "silent":
+                time.sleep(3)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def loop():
+        while True:
+            try:
+                c, _ = ls.accept()
+            except OSError:
+                return
+            t = threading.Thread(target=serve, args=(c,))
+            t.daemon = True
+            t.start()
+    t = threading.Thread(target=loop)
+    t.daemon = True
+    t.start()
+
+    old = proxy.HEDGE, proxy.RACE_LIMIT
+    proxy.HEDGE, proxy.RACE_LIMIT = 0.5, 4.0
+    dst = ls.getsockname()
+
+    def attempt(px):
+        up, reply = px._first_exchange(proxy.dial(dst, socket.AF_INET), hello, dst, socket.AF_INET, "discord.com")
+        if up:
+            up.close()
+        return reply
+    try:
+        for m in ("cut", "silent"):
+            mode[0] = m
+            px = proxy.Proxy(0)
+            px.configure({}, True, ["discord.com"])     # hicbir sey yapmayan yontemle basla
+            check((attempt(px) or b"")[:1] == b"\x16", "DPI %s: siradaki yontemle acildi" % m)
+            n = len(seen)
+            check(attempt(px) is not None and len(seen) == n + 1, "DPI %s: tutan yontem hatirlandi" % m)
+        mode[0] = "slow"
+        px.configure({}, True, ["discord.com"])
+        t0 = time.monotonic()
+        check(attempt(px) is not None and time.monotonic() - t0 < 1.6, "Geciken cevap calisan baglantiyi dusurmedi")
+        mode[0] = "cut"
+        px.configure({}, True, ["discord.com"], retry=False)
+        n = len(seen)
+        check(attempt(px) is None and len(seen) == n + 1, "Elle secilen yontemde baska yontem denenmedi")
+        v6_fallback_test(dst, hello)
+    finally:
+        proxy.HEDGE, proxy.RACE_LIMIT = old
+        ls.close()
+
+
+def v6_fallback_test(dst, hello):
+    """IPv6'si disari cikmayan agda ayni sitenin IPv4'une gecilir; uygulama baglantinin koptugunu gormez."""
+    from . import proxy
+    old = proxy.original_dst, proxy.firewall.public_ip, proxy.dial
+    tried = []
+
+    def dial(to, family, timeout=proxy.CONNECT_TIMEOUT):
+        tried.append(family)
+        if family == socket.AF_INET6:
+            raise OSError(errno.ENETUNREACH, "yol yok")
+        return old[2](to, family, timeout)
+
+    class Conn6(object):
+        """Uygulamanin IPv6 baglantisi gibi gorunen yerel soket."""
+        family = socket.AF_INET6
+
+        def __init__(self, s):
+            self.s = s
+
+        def __getattr__(self, name):
+            return getattr(self.s, name)
+    proxy.original_dst = lambda c: ("2a02:26f0:cb00::1", dst[1])
+    proxy.firewall.public_ip = lambda ip: ip
+    proxy.dial = dial
+    try:
+        px = proxy.Proxy(0)
+        px.configure({"tlsrec": True, "split": "sni"}, True, ["discord.com"])
+        px.resolve4 = lambda host: [dst[0]] if host == "discord.com" else []
+        for n, want in ((1, [socket.AF_INET6, socket.AF_INET]), (2, [socket.AF_INET])):
+            del tried[:]
+            a, b = socket.socketpair()
+            px.sem.acquire()
+            t = threading.Thread(target=px._handle, args=(Conn6(b),))
+            t.daemon = True
+            t.start()
+            a.settimeout(4)
+            a.sendall(hello)
+            try:
+                got = a.recv(100)
+            except OSError:
+                got = b""
+            a.close()
+            check(got[:1] == b"\x16" and tried == want, "Bozuk IPv6: %d. baglanti IPv4'ten acildi" % n)
+    finally:
+        proxy.original_dst, proxy.firewall.public_ip, proxy.dial = old
+
+
+def line_test():
+    """Hat olcumu: cevap eslestirme, kayip sayimi, ping'e kapali ag kayip sayilmaz, bakan yoksa durur."""
+    from . import linemon
+    req = linemon.echo_request(7, 300)
+    check(linemon._checksum(req) == 0, "Ping paketi saglama toplami dogru")
+    rep = b"\0" + req[1:]
+    check(linemon.is_reply(rep, False, 1, 300) and not linemon.is_reply(rep, False, 1, 301) and not linemon.is_reply(req, False, 7, 300),
+          "Ping cevabi sira numarasiyla eslesti")
+    ip = b"\x45" + b"\0" * 19
+    check(linemon.is_reply(ip + rep, True, 7, 300) and not linemon.is_reply(ip + rep, True, 8, 300), "Baska programin ping cevabi sayilmadi")
+    old, linemon.IDLE = linemon.IDLE, 1.5
+    try:
+        answers = [None, None, 12.0, None, 14.0]
+        m = linemon.LineMonitor(lambda host, seq: answers.pop(0) if answers else 9.0)
+        m.snapshot()
+        real, linemon.time = linemon.time, _FastTime()
+        try:
+            for _ in range(40):
+                snap = m.snapshot()
+                if len(snap["samples"]) >= 3:
+                    break
+                time.sleep(0.05)
+        finally:
+            linemon.time = real
+        check(snap["samples"][:3] == [12.0, None, 14.0], "Ilk cevaptan onceki sessizlik kayip sayilmadi, sonraki sayildi")
+        time.sleep(3.0)
+        check(not m.running, "Arayuz bakmayinca ping durdu")
+
+        def denied(host, seq):
+            raise OSError("izin yok")
+        m = linemon.LineMonitor(denied)
+        m.snapshot()
+        time.sleep(0.2)
+        check(m.snapshot()["usable"] is False and not m.running, "Ping izni yoksa olcum kapandi")
+    finally:
+        linemon.IDLE = old
+
+
+class _FastTime(object):
+    """Testte bir saniyelik araligi kisaltir."""
+    monotonic = staticmethod(time.monotonic)
+
+    @staticmethod
+    def sleep(sec):
+        time.sleep(min(sec, 0.02))
+
+
+def watch_test():
+    """Bekci: hat kopmasi, tek site kapanmasi, tamamen kapanma ve Kapat; ag taklit edilir."""
+    from . import engine
+    net = {"line": True, "down": ()}
+    runs = []
+
+    def fake_all(hosts, method, upstreams, timeout=0, method_for=None):
+        time.sleep(0.01)
+        return [probe.Result(h, net["line"] and h not in net["down"], "taklit") for h in hosts]
+
+    def fake_one(host, *_a):
+        return fake_all([host], None, None)[0]
+    saved = [(probe, k, getattr(probe, k)) for k in ("probe_all", "tls_probe", "raw_net_up")]
+    saved += [(engine, k, getattr(engine, k)) for k in ("WATCH_OK", "WATCH_RETRY", "ERROR_RETRY_FAST", "ERROR_RETRY_SLOW")]
+    saved += [(dns, "flush_system_cache", dns.flush_system_cache), (dns, "resolve", dns.resolve)]
+    probe.probe_all, probe.tls_probe, probe.raw_net_up = fake_all, fake_one, lambda *_a: net["line"]
+    engine.WATCH_OK, engine.WATCH_RETRY, engine.ERROR_RETRY_FAST, engine.ERROR_RETRY_SLOW = 0.2, 0.05, 0.2, 0.5
+    dns.flush_system_cache, dns.resolve = lambda: None, lambda *_a, **_k: []
+
+    eng = engine.Engine(common.Store(), firewall.Null(), None, None)
+    eng._isp_lookup = lambda: None
+    apply = eng._apply
+    eng._apply = lambda *a: (runs.append(a[1].pid), apply(*a))
+
+    def wait(cond, sec=8.0):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+    try:
+        net["line"] = False
+        eng.start(wait_network=True)
+        time.sleep(0.4)
+        check(eng.state == "working" and eng.sub == "İnternet bekleniyor", "Internet yokken bekliyor")
+        net["line"] = True
+        check(wait(lambda: eng.state == "on" and eng.status == "Erişim açık" and eng.results), "Internet gelince acildi")
+        n = len(runs)
+        time.sleep(1.0)
+        check(len(runs) == n, "Her sey yolundayken bekci dokunmadi")
+        net["line"] = False
+        check(wait(lambda: eng.status == "İnternet kesildi"), "Kesinti fark edildi")
+        net["line"] = True
+        check(wait(lambda: eng.status == "Erişim açık") and len(runs) == n, "Kesintiden taramasiz toparlandi")
+        net["down"] = ("roblox.com",)
+        check(wait(lambda: eng.status == "Kısmen açık") and len(runs) == n, "Tek site kapaninca tarama yapilmadi")
+        net["down"] = ()
+        check(wait(lambda: eng.status == "Erişim açık"), "Site donunce tam aciga gecti")
+        net["down"] = ("discord.com", "roblox.com")
+        check(wait(lambda: eng.state == "error"), "Hepsi kapaninca bastan arandi (%s)" % eng.status)
+        net["down"] = ()
+        check(wait(lambda: eng.state == "on" and eng.status == "Erişim açık"), "Hatada takili kalmadi")
+        eng.stop()
+        n = len(runs)
+        time.sleep(0.8)
+        check(eng.state == "off" and len(runs) == n, "Kapatinca kapali kaldi")
+    finally:
+        eng.stop(quiet=True)
+        for mod, k, v in saved:
+            setattr(mod, k, v)
 
 
 def tweak_test():
@@ -276,6 +605,12 @@ def live():
     up = dns.YANDEX
     ips = dns.resolve("discord.com", up)
     check(bool(ips), "Yandex 1253 DNS cozdu: %s" % ips[:2])
+    f = dns.Forwarder(0)
+    for ups, name in ((dns.AUTO, "otomatik"), (dns.OPENDNS, "OpenDNS"), (dns.YANDEX, "yalniz Yandex")):
+        f.upstreams = list(ups)
+        f.clear_cache()
+        ips = dns.answer_ips(f.answer(dns.build_query("tr.rbxcdn.com")[1]) or b"")
+        check(bool(ips), "Roblox resim sunucusu cozuldu (%s): %s" % (name, [i[0] for i in ips][:2]))
     r = probe.tls_probe("www.google.com", None, None)
     check(r.ok, "Kontrol sitesi (google) hilesiz: %s" % r.detail)
     r = probe.tls_probe("expired.badssl.com", None, None)

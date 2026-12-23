@@ -22,12 +22,12 @@ import kotlin.concurrent.thread
  * cevap verilir, baglanti kesilir ya da susulur. Internet gerekmez.
  */
 class SocksServerTest {
-    private enum class Verdict { Answer, Cut, Silent }
+    private enum class Verdict { Answer, Cut, Silent, Slow }
 
     private val closeables = ArrayList<java.io.Closeable>()
     private val attempts = AtomicInteger()
     private var method = Desync.PROFILES[0]
-    private val srv = SocksServer(object : NetHooks {}, { method }, "u", "p", FAKE_DNS, maxTcp = 40).also { it.start() }
+    private val srv = SocksServer(object : NetHooks {}, { method }, "u", "p", FAKE_DNS, maxTcp = 40, userSites = setOf("liste.test")).also { it.start() }
 
     @After fun tearDown() {
         srv.stop()
@@ -52,6 +52,7 @@ class SocksServerTest {
                             Verdict.Answer -> { s.getOutputStream().write(SERVER_HELLO); Thread.sleep(300); s.close() }
                             Verdict.Cut -> { s.setSoLinger(true, 0); s.close() }
                             Verdict.Silent -> Thread.sleep(60_000)
+                            Verdict.Slow -> { Thread.sleep(3_000); s.getOutputStream().write(SERVER_HELLO); Thread.sleep(300); s.close() }
                         }
                     } catch (_: Exception) {
                     }
@@ -96,8 +97,27 @@ class SocksServerTest {
 
     @Test fun engelliSiteBolunerekAcilir() {
         dpiServer("127.0.0.11", whole = Verdict.Cut, split = Verdict.Answer)
-        assertTrue(opens("127.0.0.11", "engelli.test"))
+        assertTrue(opens("127.0.0.11", "www.liste.test"))
+        assertEquals("listedeki site ilk denemede yontemle acilmali", 1, attempts.get())
+        assertTrue(opens("127.0.0.11", "bilinmeyen.test"))
+        assertTrue("listede olmayan engelli site de acilir ve ogrenilir", srv.siteMethod("bilinmeyen.test")!!.touchesPackets)
+    }
+
+    @Test fun engelsizSiteyeDokunulmaz() {
+        dpiServer("127.0.0.18", whole = Verdict.Answer, split = Verdict.Cut)
+        assertTrue(opens("127.0.0.18", "normal.test"))
         assertEquals(1, attempts.get())
+        assertFalse(srv.splittingBroken)
+    }
+
+    /** Zayif sinyal: cevap gec geliyorsa calisan ilk baglanti kapatilmaz, sure uzamaz. */
+    @Test fun gecikenCevapBaglantiyiDusurmez() {
+        dpiServer("127.0.0.19", whole = Verdict.Slow, split = Verdict.Slow)
+        val t0 = System.nanoTime()
+        assertTrue(opens("127.0.0.19", "yavas.test"))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("ilk baglantinin cevabi kullanilmali ($ms ms)", ms < 3_900)
+        assertEquals("yavaslik engel diye hatirlanmamali", null, srv.siteMethod("yavas.test"))
     }
 
     @Test fun genelYontemTutmazsaCalisanBulunurVeHatirlanir() {
@@ -114,19 +134,70 @@ class SocksServerTest {
     /** Asil hata: bolmeyi gecirmeyen hatta her sey kapali kaliyordu. */
     @Test fun hatBolmeyiBozuyorsaInternetYineCalisir() {
         dpiServer("127.0.0.13", whole = Verdict.Answer, split = Verdict.Cut)
-        for (i in 1..3) assertTrue("site $i", opens("127.0.0.13", "site$i.test"))
+        for (i in 1..3) assertTrue("site $i", opens("127.0.0.13", "site$i.liste.test"))
         assertTrue(srv.splittingBroken)
         val before = attempts.get()
-        assertTrue(opens("127.0.0.13", "yeni.test"))
+        assertTrue(opens("127.0.0.13", "yeni.liste.test"))
         assertEquals("artik once dokunulmamis istek denenmeli", before + 1, attempts.get())
         srv.networkChanged()
         assertFalse(srv.splittingBroken)
     }
 
+    /** Ogrenilen yontem bir sonraki acilista (ayni hatta) denemesiz kullanilir. */
+    @Test fun ogrenilenYontemYeniOturumaTasinir() {
+        method = Desync.PLAIN
+        dpiServer("127.0.0.17", whole = Verdict.Cut, split = Verdict.Answer)
+        assertTrue(opens("127.0.0.17", "engelli.test"))
+        val saved = srv.exportMethods()
+        assertEquals(1, saved.size)
+        srv.networkChanged()
+        srv.importMethods(saved + "bozuk" + "yok.test=olmayan")
+        val before = attempts.get()
+        assertTrue(opens("127.0.0.17", "engelli.test"))
+        assertEquals("ilk denemede acilmali", before + 1, attempts.get())
+    }
+
+    @Test fun hatYokluguSunucuHatasindanAyrilir() {
+        val inner = java.io.IOException("connect failed: ENETUNREACH (Network is unreachable)")
+        assertTrue(SocksServer.noRoute(java.net.ConnectException("failed to connect to /1.1.1.1").apply { initCause(inner) }))
+        assertTrue(!SocksServer.noRoute(java.net.ConnectException("connect failed: ECONNREFUSED (Connection refused)")))
+        assertTrue(!SocksServer.noRoute(java.net.NoRouteToHostException("No route to host")))
+    }
+
+    @Test fun dnsOmruEnKisaKayittanOkunur() {
+        val q = DnsForwarder.buildQuery("ornek.test")!!
+        fun rec(ttl: Int) = byteArrayOf(0xc0.toByte(), 12, 0, 1, 0, 1, 0, 0, (ttl ushr 8).toByte(), ttl.toByte(), 0, 4, 1, 2, 3, 4)
+        val a = q + rec(300) + rec(60)
+        a[7] = 2
+        assertEquals(60, DnsForwarder.minTtl(a))
+        assertEquals(0, DnsForwarder.minTtl(q))
+        assertEquals("yarim cevap", 0, DnsForwarder.minTtl(a.copyOf(q.size + 5)))
+        assertEquals("IP'li cevap tam", false, DnsForwarder.dangling(a))
+        val alias = q + byteArrayOf(0xC0.toByte(), 12, 0, 5, 0, 1, 0, 0, 0, 20, 0, 2, 0xC0.toByte(), 18)
+        alias[7] = 1
+        assertEquals("takma ad var, IP yok", true, DnsForwarder.dangling(alias))
+        assertEquals("kayit yoksa normal cevap", false, DnsForwarder.dangling(q))
+        DnsForwarder.setTtl(a, 100)
+        assertEquals("omur sadece kisalir", 60, DnsForwarder.minTtl(a))
+        DnsForwarder.setTtl(a, 5)
+        assertEquals(5, DnsForwarder.minTtl(a))
+        assertEquals("ornek.test", DnsForwarder.questionName(q, q.size))
+    }
+
+    @Test fun siteListesiAltAlanlariKapsar() {
+        assertTrue(Sites.blocked("tr.rbxcdn.com"))
+        assertTrue(Sites.blocked("discord.com"))
+        assertFalse(Sites.blocked("notdiscord.com"))
+        assertFalse(Sites.blocked("youtube.com"))
+        assertTrue(Sites.methodFirst("www.youtube.com"))
+        assertTrue(Sites.methodFirst("a.b.ozel.com", setOf("ozel.com")))
+        assertFalse(Sites.methodFirst("www.google.com"))
+    }
+
     @Test fun susanHatMakulSuredeAcilir() {
         dpiServer("127.0.0.14", whole = Verdict.Answer, split = Verdict.Silent)
         val t0 = System.nanoTime()
-        assertTrue(opens("127.0.0.14", "sessiz.test"))
+        assertTrue(opens("127.0.0.14", "sessiz.liste.test"))
         assertTrue("bir zaman asimindan sonra acilmali", (System.nanoTime() - t0) / 1_000_000_000 < 5)
     }
 

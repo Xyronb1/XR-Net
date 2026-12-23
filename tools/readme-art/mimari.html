@@ -10,13 +10,13 @@
   .lay b { font-size: 15.5px; }
   .lay .mono { color: var(--ok2); font-size: 13.5px; }
   .lay p { color: var(--muted); font-size: 13.5px; margin-top: 3px; line-height: 1.45; }
-  .lay.hot { border-color: rgba(46,230,160,.5); background: linear-gradient(180deg, rgba(46,230,160,.08), rgba(34,211,238,.04)); }
+  .lay.hot { border-color: rgba(230,179,76,.5); background: linear-gradient(180deg, rgba(230,179,76,.08), rgba(230,179,76,.04)); }
   .down { height: 22px; position: relative; }
-  .down::before { content: ""; position: absolute; left: 50%; top: 2px; bottom: 6px; width: 2px; background: #3a3f58; }
-  .down::after { content: ""; position: absolute; left: calc(50% - 5px); bottom: 0; border: 6px solid transparent; border-top: 8px solid #3a3f58; border-bottom: 0; }
+  .down::before { content: ""; position: absolute; left: 50%; top: 2px; bottom: 6px; width: 2px; background: #6a6357; }
+  .down::after { content: ""; position: absolute; left: calc(50% - 5px); bottom: 0; border: 6px solid transparent; border-top: 8px solid #6a6357; border-bottom: 0; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .side { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .mini { border: 1px dashed #3a3f58; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+  .mini { border: 1px dashed #6a6357; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--muted); line-height: 1.45; }
   .mini b { color: var(--text); display: block; font-size: 14px; margin-bottom: 2px; }
   .net { text-align: center; font-weight: 700; color: var(--ok); }
 </style></head>
@@ -51,7 +51,7 @@
         <div class="down"></div>
         <div class="two">
           <div class="lay hot"><b>Yerel aracı</b> <span class="mono">:47811</span><p>İlk paketi böler, sırasını değiştirir, sahte paket ekler.</p></div>
-          <div class="lay hot"><b>DNS yönlendirici</b> <span class="mono">:47853</span><p>Sorguları Yandex DNS'e 1253 portundan sorar.</p></div>
+          <div class="lay hot"><b>DNS yönlendirici</b> <span class="mono">:47853</span><p>Sorguları OpenDNS ve Quad9'a 53 dışı porttan sorar.</p></div>
         </div>
         <div class="down"></div>
         <div class="lay net">İnternet</div>

@@ -5,8 +5,8 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.UnknownHostException
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSession
@@ -54,21 +54,27 @@ class Prober(
     }
 
     /** Siteleri paralel dener; [timeoutSec] icinde bitmeyen site "zaman asimi" sayilir. */
-    fun probeAll(hosts: List<String>, timeoutSec: Long = 45): List<ProbeResult> {
-        val ex = Executors.newFixedThreadPool(hosts.size.coerceAtLeast(1))
+    fun probeAll(hosts: List<String>, timeoutSec: Long = 45): List<ProbeResult> = run(hosts, timeoutSec) { false }
+
+    /** Ilk acilan site yeter: engelli ya da yavas bir sitenin denemeleri bitsin diye beklenmez. */
+    fun probeAny(hosts: List<String>, timeoutSec: Long): List<ProbeResult> = run(hosts, timeoutSec) { it.ok }
+
+    private fun run(hosts: List<String>, timeoutSec: Long, enough: (ProbeResult) -> Boolean): List<ProbeResult> {
+        val ex = Executors.newFixedThreadPool(hosts.size.coerceAtLeast(1)) { r -> Thread(r, "xr-probe").apply { isDaemon = true } }
+        val done = LinkedBlockingQueue<Pair<Int, ProbeResult>>()
+        val out = arrayOfNulls<ProbeResult>(hosts.size)
         try {
-            val fs = hosts.map { h -> ex.submit(Callable { probe(h) }) }
+            hosts.forEachIndexed { i, h -> ex.execute { done.add(i to probe(h)) } }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
-            return hosts.mapIndexed { i, h ->
-                try {
-                    fs[i].get((deadline - System.nanoTime()).coerceAtLeast(1), TimeUnit.NANOSECONDS)
-                } catch (_: Exception) {
-                    ProbeResult(h, false, "zaman aşımı")
-                }
+            for (n in hosts.indices) {
+                val (i, r) = done.poll((deadline - System.nanoTime()).coerceAtLeast(1), TimeUnit.NANOSECONDS) ?: break
+                out[i] = r
+                if (enough(r)) break
             }
         } finally {
             ex.shutdownNow()
         }
+        return hosts.mapIndexed { i, h -> out[i] ?: ProbeResult(h, false, "zaman aşımı") }
     }
 
     class SocksRefused(msg: String) : IOException(msg)

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -12,25 +13,38 @@ namespace XRNet
     /// <summary>Renkler, ölçek ve çizim yardımcıları.</summary>
     internal static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(14, 15, 26);
-        public static readonly Color Side = Color.FromArgb(9, 10, 18);
-        public static readonly Color Card = Color.FromArgb(24, 26, 43);
-        public static readonly Color CardHi = Color.FromArgb(33, 36, 58);
-        public static readonly Color Line = Color.FromArgb(44, 48, 72);
-        public static readonly Color Text = Color.FromArgb(240, 242, 250);
-        public static readonly Color Muted = Color.FromArgb(138, 143, 168);
-        public static readonly Color Cyan = Color.FromArgb(29, 214, 231);
-        public static readonly Color Purple = Color.FromArgb(139, 92, 246);
-        public static readonly Color Green = Color.FromArgb(46, 229, 157);
-        public static readonly Color Red = Color.FromArgb(255, 92, 122);
-        public static readonly Color Amber = Color.FromArgb(255, 181, 71);
+        public static readonly Color Bg = Color.FromArgb(16, 15, 13);
+        public static readonly Color Card = Color.FromArgb(28, 26, 23);     // yazı kutusu, menü, pencere
+        public static readonly Color CardHi = Color.FromArgb(46, 42, 36);
+        public static readonly Color Line = Color.FromArgb(48, 45, 39);
+        public static readonly Color Text = Color.FromArgb(244, 240, 231);
+        public static readonly Color Muted = Color.FromArgb(172, 165, 150);
+        public static readonly Color Faint = Color.FromArgb(106, 99, 87);
+        // Tek vurgu: hattan geçen akım. Kırmızı sadece kopuk hat, kayıp paket ve hata için.
+        public static readonly Color Amp = Color.FromArgb(230, 179, 76);
+        public static readonly Color Amp2 = Color.FromArgb(201, 143, 43);
+        public static readonly Color OnAmp = Color.FromArgb(27, 20, 4);
+        public static readonly Color Red = Color.FromArgb(242, 131, 108);
 
         public static float Scale = 1f;
         public static int S(float v) { return (int)Math.Round(v * Scale); }
 
         private static readonly Dictionary<string, Font> Fonts = new Dictionary<string, Font>();
-        public static Font F(float size, bool bold = false, string family = "Segoe UI")
+        /// <summary>Windows 10'un DIN yazı tipi; eski sistemlerde yoksa Segoe UI.</summary>
+        private static readonly string Face = Installed("Bahnschrift") ? "Bahnschrift" : "Segoe UI";
+
+        private static bool Installed(string name)
         {
+            using (var f = new Font(name, 9f)) return f.Name == name;
+        }
+
+        public static Font F(float size, bool bold = false, string family = null)
+        {
+            if (family == null)
+            {
+                family = Face;
+                if (bold && Installed(Face + " SemiBold")) { family = Face + " SemiBold"; bold = false; }
+            }
             string key = family + size + bold;
             Font f;
             if (!Fonts.TryGetValue(key, out f))
@@ -41,6 +55,14 @@ namespace XRNet
             return f;
         }
         public static Font Icons(float size) { return F(size, false, "Segoe MDL2 Assets"); }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr h, string app, string ids);
+
+        /// <summary>Kaydırma çubuğunu koyu yapar (Windows 10 1809+; eskide etkisizdir).</summary>
+        public static void DarkScroll(Control c)
+        {
+            c.HandleCreated += (s, e) => { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch (Exception) { } };
+        }
 
         public static GraphicsPath Round(RectangleF r, float radius)
         {
@@ -98,6 +120,18 @@ namespace XRNet
         /// <summary>Toplam kare sayısı (FPS ölçümü için).</summary>
         public static int Frames;
 
+        /// <summary>Windows'ta "animasyonları göster" kapalıysa false: her şey anında son haline geçer.</summary>
+        public static readonly bool Enabled = ClientAnimations();
+
+        [DllImport("user32.dll")] private static extern bool SystemParametersInfo(int action, int param, ref bool value, int flags);
+
+        private static bool ClientAnimations()
+        {
+            bool on = true;
+            try { return !SystemParametersInfo(0x1042, 0, ref on, 0) || on; } // SPI_GETCLIENTAREAANIMATION
+            catch (Exception) { return true; }
+        }
+
         [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
         [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
@@ -118,7 +152,7 @@ namespace XRNet
         private static void Tick()
         {
             double now = Clock.Elapsed.TotalSeconds;
-            float dt = (float)Math.Min(0.1, Math.Max(0.001, now - last));
+            float dt = Enabled ? (float)Math.Min(0.1, Math.Max(0.001, now - last)) : 10f;
             last = now;
             Frames++;
             Step(dt);
@@ -169,13 +203,42 @@ namespace XRNet
         public XControl()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
-                     ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+                     ControlStyles.UserPaint | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
         }
 
         protected void StartAnim() { Animator.Run(this); }
+
+        /// <summary>Sadece gösterge: klavyeyle gezilirken atlanır.</summary>
+        protected void MakePassive() { SetStyle(ControlStyles.Selectable, false); TabStop = false; }
+
+        /// <summary>Klavyeyle gelinen kontrolün çerçevesi (fareyle tıklayınca görünmez).</summary>
+        protected void DrawFocus(Graphics g, RectangleF r, float radius) { DrawFocus(g, r, radius, Theme.Text); }
+
+        protected void DrawFocus(Graphics g, RectangleF r, float radius, Color c)
+        {
+            if (!Focused || !ShowFocusCues) return;
+            using (var p = Theme.Round(r, radius))
+            using (var pen = new Pen(c, Theme.S(1.5f)))
+                g.DrawPath(pen, p);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Down = false; StartAnim(); base.OnLostFocus(e); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if ((e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) && TabStop) { Down = true; StartAnim(); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            if ((e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) && Down) { Down = false; StartAnim(); e.Handled = true; OnClick(EventArgs.Empty); }
+            base.OnKeyUp(e);
+        }
 
         /// <summary>Alt sınıflar kendi animasyonlarını ekler; base çağrısı hover/basma geçişini yapar.</summary>
         public virtual bool Animate(float dt)
@@ -194,15 +257,17 @@ namespace XRNet
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
     }
 
-    /// <summary>Sol menü öğesi: ikon + altında yazı.</summary>
+    /// <summary>Üst sıradaki sayfa adı. Seçili sayfanın altındaki akım çizgisini NavMarker kaydırır.</summary>
     internal sealed class NavItem : XControl
     {
-        public string Glyph;
         private bool selected;
         private float selT;
-        public bool Selected { get { return selected; } set { selected = value; StartAnim(); } }
+        public bool Selected { get { return selected; } set { if (selected == value) return; selected = value; StartAnim(); } }
 
-        public NavItem(string glyph, string text) { Glyph = glyph; Text = text; BackColor = Theme.Side; }
+        public NavItem(string text) { Text = text; AccessibleRole = AccessibleRole.PageTab; }
+
+        /// <summary>Yazının kapladığı genişlik (çizgi bu kadar uzar).</summary>
+        public int TextWidth { get { return TextRenderer.MeasureText(Text, Theme.F(10.5f), Size.Empty, TextFormatFlags.NoPadding).Width; } }
 
         public override bool Animate(float dt)
         {
@@ -214,26 +279,39 @@ namespace XRNet
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Theme.Hq(g);
-            var r = ClientRectangle;
-            float s = Animator.Ease(selT), h = Animator.Ease(HoverT);
-            if (s > 0.01f || h > 0.01f)
-            {
-                Color bg = Theme.Mix(Theme.Mix(Theme.Side, Theme.Card, h), Theme.CardHi, s);
-                using (var p = Theme.Round(new RectangleF(Theme.S(8), Theme.S(4), r.Width - Theme.S(16), r.Height - Theme.S(8)), Theme.S(10)))
-                using (var b = new SolidBrush(bg))
-                    g.FillPath(b, p);
-            }
-            if (s > 0.01f)
-            {
-                float bh = r.Height * 0.5f * s;
-                using (var b = new LinearGradientBrush(new Rectangle(0, 0, Theme.S(4), r.Height), Theme.Cyan, Theme.Purple, 90f))
-                using (var p = Theme.Round(new RectangleF(0, (r.Height - bh) / 2, Theme.S(3.5f), Math.Max(1, bh)), Theme.S(2)))
-                    g.FillPath(b, p);
-            }
-            Color c = Theme.Mix(Theme.Mix(Theme.Muted, Theme.Text, h), Theme.Cyan, s);
-            Theme.Draw(g, Glyph, Theme.Icons(15), c, new RectangleF(0, Theme.S(8), r.Width, r.Height * 0.55f));
-            Theme.Draw(g, Text, Theme.F(8.25f, selected), Theme.Mix(Theme.Muted, Theme.Text, Math.Max(s, h)), new RectangleF(0, r.Height * 0.55f, r.Width, r.Height * 0.35f));
+            Theme.Draw(g, Text, Theme.F(10.5f), Theme.Mix(Theme.Muted, Theme.Text, Math.Max(Animator.Ease(selT), Animator.Ease(HoverT))), ClientRectangle);
+            DrawFocus(g, new RectangleF(Theme.S(2), Theme.S(9), Width - Theme.S(4), Height - Theme.S(18)), Theme.S(8));
         }
+    }
+
+    /// <summary>Seçili sayfanın altındaki akım çizgisi: önü hızlı, arkası yavaş gider; kayarken uzar, varınca toplanır.</summary>
+    internal sealed class NavMarker : XControl
+    {
+        private float left, right, toLeft, toRight;
+
+        public NavMarker() { BackColor = Theme.Amp; Cursor = Cursors.Default; MakePassive(); }
+
+        public void MoveTo(int x, int width, bool instant)
+        {
+            toLeft = x; toRight = x + width;
+            if (instant || !Animator.Enabled) { left = toLeft; right = toRight; Place(); }
+            else StartAnim();
+        }
+
+        private void Place() { SetBounds((int)Math.Round(left), Top, Math.Max(1, (int)Math.Round(right - left)), Height); }
+
+        public override bool Animate(float dt)
+        {
+            bool forward = toRight > right;
+            left += (toLeft - left) * (float)(1 - Math.Exp(-dt * (forward ? 11 : 24)));
+            right += (toRight - right) * (float)(1 - Math.Exp(-dt * (forward ? 24 : 11)));
+            bool more = Math.Abs(toLeft - left) > 0.4f || Math.Abs(toRight - right) > 0.4f;
+            if (!more) { left = toLeft; right = toRight; }
+            Place();
+            return more;
+        }
+
+        protected override void OnPaint(PaintEventArgs e) { }
     }
 
     /// <summary>Başlık çubuğu düğmesi (simge ve isteğe bağlı yazı).</summary>
@@ -244,7 +322,7 @@ namespace XRNet
         private bool active;
         public bool Active { get { return active; } set { active = value; Invalidate(); } }
 
-        public GlyphButton(string glyph, string text) { Glyph = glyph; Text = text ?? ""; }
+        public GlyphButton(string glyph, string text) { Glyph = glyph; Text = text ?? ""; AccessibleRole = AccessibleRole.PushButton; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -256,348 +334,316 @@ namespace XRNet
                 using (var b = new SolidBrush(Color.FromArgb((int)(255 * Animator.Ease(HoverT)), hc)))
                     g.FillRectangle(b, r);
             }
-            if (active && Text.Length > 0 && HoverT < 0.99f)
-            {
-                using (var p = Theme.Round(new RectangleF(Theme.S(4), Theme.S(8), r.Width - Theme.S(8), r.Height - Theme.S(16)), Theme.S(8)))
-                using (var b = new SolidBrush(Color.FromArgb(40, Theme.Cyan)))
-                    g.FillPath(b, p);
-            }
-            Color c = active ? Theme.Cyan : Theme.Mix(Theme.Muted, Theme.Text, HoverT);
+            Color c = Theme.Mix(active ? Theme.Text : Theme.Muted, Theme.Text, HoverT);
+            DrawFocus(g, new RectangleF(Theme.S(3), Theme.S(6), r.Width - Theme.S(6), r.Height - Theme.S(12)), Theme.S(8));
             if (Text.Length == 0)
             {
                 Theme.Draw(g, Glyph, Theme.Icons(9), c, r);
                 return;
             }
             float iconW = Theme.S(26);
-            var size = g.MeasureString(Text, Theme.F(8.5f, active));
-            float total = iconW + size.Width;
-            float x = (r.Width - total) / 2;
+            var size = g.MeasureString(Text, Theme.F(9f));
+            float x = (r.Width - iconW - size.Width) / 2;
             Theme.Draw(g, Glyph, Theme.Icons(10.5f), c, new RectangleF(x, 0, iconW, r.Height));
-            Theme.Draw(g, Text, Theme.F(8.5f, active), c, new RectangleF(x + iconW - Theme.S(4), 0, size.Width + Theme.S(4), r.Height), StringAlignment.Near);
+            Theme.Draw(g, Text, Theme.F(9f), c, new RectangleF(x + iconW - Theme.S(4), 0, size.Width + Theme.S(4), r.Height), StringAlignment.Near);
         }
     }
 
-    internal enum GoMode { Idle, Busy, On, Error }
-
-    /// <summary>Speedtest'teki GO düğmesine benzeyen büyük yuvarlak düğme.</summary>
-    internal sealed class GoButton : XControl
+    /// <summary>Metin değişince eskisi yukarı çekilir, yenisi alttan gelir.</summary>
+    internal sealed class SwapText : XControl
     {
-        private GoMode mode = GoMode.Idle;
-        private Color fromC1 = Theme.Cyan, fromC2 = Theme.Purple;
-        private float modeT = 1f;      // renk geçişi 0..1
-        private float busyT;           // dönen halka görünürlüğü 0..1
-        private float onT;             // "açık" nabız görünürlüğü 0..1
-        private float textT = 1f;      // yazı geçişi
-        private double time;           // dönüş / nabız saati (sn)
-        public string MainText = "AÇ";
-        public string SubText = "";
-        private string shownMain = "AÇ";
+        private readonly Font font;
+        private readonly StringAlignment valign;
+        private string shown = "", old = "";
+        private Color color, oldColor;
+        private float t = 1f;
 
-        public GoMode Mode
+        /// <summary>true: yazı sağa yaslanır.</summary>
+        public bool AlignRight;
+
+        public SwapText(Font font, Color color, StringAlignment valign)
         {
-            get { return mode; }
-            set
-            {
-                if (value == mode) { StartAnim(); return; }
-                Color a, b;
-                CurrentColors(out a, out b);
-                fromC1 = a; fromC2 = b;
-                mode = value;
-                modeT = 0f;
-                StartAnim();
-            }
+            this.font = font; this.color = oldColor = color; this.valign = valign;
+            Cursor = Cursors.Default;
+            AccessibleRole = AccessibleRole.StaticText;
+            MakePassive();
         }
 
-        /// <summary>Ekran görüntüsü için geçişleri atla.</summary>
-        public void SkipTransitions()
+        public void Set(string text, Color c)
         {
-            modeT = 1f; textT = 1f; shownMain = MainText;
-            busyT = mode == GoMode.Busy ? 1f : 0f;
-            onT = mode == GoMode.On ? 1f : 0f;
-            Invalidate();
-        }
-
-        private static void TargetColors(GoMode m, out Color c1, out Color c2)
-        {
-            switch (m)
-            {
-                case GoMode.On: c1 = Theme.Green; c2 = Theme.Cyan; break;
-                case GoMode.Error: c1 = Theme.Red; c2 = Theme.Amber; break;
-                default: c1 = Theme.Cyan; c2 = Theme.Purple; break;
-            }
-        }
-
-        private void CurrentColors(out Color c1, out Color c2)
-        {
-            Color t1, t2;
-            TargetColors(mode, out t1, out t2);
-            float k = Animator.Ease(modeT);
-            c1 = Theme.Mix(fromC1, t1, k);
-            c2 = Theme.Mix(fromC2, t2, k);
+            text = text ?? "";
+            if (text == shown && c == color) return;
+            old = shown; oldColor = color;
+            bool moved = text != shown;
+            shown = text; color = c;
+            Text = text;
+            t = moved && Visible && Animator.Enabled ? 0f : 1f;
+            StartAnim();
         }
 
         public override bool Animate(float dt)
         {
             bool more = base.Animate(dt);
-            modeT = Animator.Toward(modeT, 1f, dt / 0.45f, ref more);
-            busyT = Animator.Toward(busyT, mode == GoMode.Busy ? 1f : 0f, dt / 0.3f, ref more);
-            onT = Animator.Toward(onT, mode == GoMode.On ? 1f : 0f, dt / 0.6f, ref more);
-            if (shownMain != MainText)
-            {
-                // Eski yazı söner, yenisi belirir
-                textT -= dt / 0.12f;
-                if (textT <= 0f) { shownMain = MainText; textT = 0f; }
-                more = true;
-            }
-            else textT = Animator.Toward(textT, 1f, dt / 0.15f, ref more);
-            // Dönme ve nabız sürekli: sadece görünürken çalışır, gizliyken işlemci harcamaz
-            if (busyT > 0f || onT > 0f) { time += dt; more = true; }
-            return more && Visible;
-        }
-
-        protected override void OnVisibleChanged(EventArgs e)
-        {
-            base.OnVisibleChanged(e);
-            if (Visible) StartAnim();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; Theme.Hq(g);
-            if (shownMain != MainText) StartAnim();
-            float size = Math.Min(Width, Height);
-            float pad = Theme.S(16);
-            float press = Animator.Ease(DownT) * Theme.S(4);
-            var ring = new RectangleF((Width - size) / 2 + pad + press, (Height - size) / 2 + pad + press, size - (pad + press) * 2, size - (pad + press) * 2);
-            float rw = Theme.S(5);
-            float hover = Animator.Ease(HoverT);
-            float busy = Animator.Ease(busyT);
-            float on = Animator.Ease(onT);
-
-            Color c1, c2;
-            CurrentColors(out c1, out c2);
-
-            // Yumuşak parıltı; açıkken yavaşça nefes alır
-            float breath = 0.5f + 0.5f * (float)Math.Sin(time * Math.PI * 2 / 2.6);
-            float glow = (1f - busy) * (1f + 0.6f * hover + on * (0.4f + 1.1f * breath));
-            if (glow > 0.02f)
-            {
-                for (int i = 6; i >= 1; i--)
-                {
-                    float grow = i * Theme.S(2.2f) + on * breath * Theme.S(1.5f);
-                    var gr = RectangleF.Inflate(ring, grow, grow);
-                    using (var pen = new Pen(Color.FromArgb(Math.Min(255, (int)(10 * glow)), c1), Theme.S(3)))
-                        g.DrawEllipse(pen, gr);
-                }
-            }
-
-            // İç dolgu
-            var inner = RectangleF.Inflate(ring, -rw * 1.6f, -rw * 1.6f);
-            using (var b = new SolidBrush(Theme.Mix(Theme.Mix(Theme.Card, Theme.CardHi, hover), Theme.Card, DownT)))
-                g.FillEllipse(b, inner);
-
-            // Tam halka (sabit durum)
-            if (busy < 0.99f)
-            {
-                int a = (int)(255 * (1f - busy));
-                using (var lb = new LinearGradientBrush(ring, Color.FromArgb(a, c1), Color.FromArgb(a, c2), 45f))
-                using (var pen = new Pen(lb, rw))
-                    g.DrawEllipse(pen, ring);
-            }
-            // Dönen halka (bağlanırken): sabit hızda döner, yay uzunluğu nefes alır
-            if (busy > 0.01f)
-            {
-                int a = (int)(255 * busy);
-                using (var pen = new Pen(Color.FromArgb(a, Theme.Line), rw)) g.DrawEllipse(pen, ring);
-                float spin = (float)(time * 300 % 360);
-                float sweep = 70f + 90f * (float)(0.5 + 0.5 * Math.Sin(time * 3.2));
-                using (var lb = new LinearGradientBrush(ring, Color.FromArgb(a, c1), Color.FromArgb(a, c2), spin))
-                using (var pen = new Pen(lb, rw) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    g.DrawArc(pen, ring, spin, sweep);
-                    g.DrawArc(pen, ring, spin + 180, sweep * 0.45f);
-                }
-            }
-
-            // Yazılar (geçişte söner/belirir)
-            float tk = Animator.Ease(textT);
-            float mainSize = shownMain.Length > 4 ? 20f : 30f;
-            var mainRect = new RectangleF(inner.X, inner.Y + (1f - tk) * Theme.S(6), inner.Width, inner.Height * 0.92f);
-            Theme.Draw(g, shownMain, Theme.F(mainSize, true), Color.FromArgb((int)(255 * tk), Theme.Text), mainRect);
-            if (!string.IsNullOrEmpty(SubText))
-                Theme.Draw(g, SubText, Theme.F(8.5f), Theme.Mix(Theme.Muted, Theme.Green, on),
-                    new RectangleF(inner.X, inner.Y + inner.Height * 0.62f, inner.Width, inner.Height * 0.16f));
-        }
-    }
-
-    /// <summary>Hız göstergesi (0-1000 Mbps, Speedtest benzeri doğrusal olmayan ölçek).</summary>
-    internal sealed class Gauge : XControl
-    {
-        private static readonly double[] Marks = { 0, 5, 10, 50, 100, 250, 500, 750, 1000 };
-        private double target;   // ölçülen değer
-        private double value;    // ekranda gösterilen (hedefe yumuşakça yaklaşır)
-        private float colorT;    // indirme -> yükleme renk geçişi
-        public string Caption = "HAZIR";
-        public bool UploadColors;
-
-        public Gauge() { Cursor = Cursors.Default; }
-
-        /// <summary>Hedef değer: ibre ve sayı ~60 FPS ile yumuşakça buraya kayar.</summary>
-        public double Value { get { return target; } set { target = Math.Max(0, value); StartAnim(); } }
-
-        public void SetInstant(double v) { target = value = Math.Max(0, v); colorT = UploadColors ? 1 : 0; Invalidate(); }
-
-        public override bool Animate(float dt)
-        {
-            bool more = base.Animate(dt);
-            // Üstel yumuşatma: ölçüm 150 ms'de bir gelse de ibre her karede akar
-            double k = 1 - Math.Exp(-dt * 7.5);
-            value += (target - value) * k;
-            if (Math.Abs(target - value) < Math.Max(0.02, target * 0.001)) value = target; else more = true;
-            colorT = Animator.Toward(colorT, UploadColors ? 1f : 0f, dt / 0.35f, ref more);
+            t = Animator.Toward(t, 1f, dt / 0.26f, ref more);
             return more;
         }
 
-        private static float Frac(double v)
-        {
-            if (v <= 0) return 0;
-            for (int i = 1; i < Marks.Length; i++)
-            {
-                if (v <= Marks[i])
-                    return (float)((i - 1 + (v - Marks[i - 1]) / (Marks[i] - Marks[i - 1])) / (Marks.Length - 1));
-            }
-            return 1f;
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Theme.Hq(g);
-            float size = Math.Min(Width, Height * 1.12f);
-            float pad = Theme.S(14);
-            var r = new RectangleF((Width - size) / 2 + pad, pad, size - pad * 2, size - pad * 2);
-            float w = Theme.S(13);
-            const float start = 135f, sweep = 270f;
-
-            using (var pen = new Pen(Theme.Card, w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawArc(pen, r, start, sweep);
-
-            float f = Frac(value);
-            float ct = Animator.Ease(colorT);
-            Color c1 = Theme.Mix(Theme.Cyan, Theme.Purple, ct);
-            Color c2 = Theme.Mix(Theme.Purple, Color.FromArgb(232, 121, 249), ct);
-            if (f > 0.002f)
-            {
-                using (var lb = new LinearGradientBrush(RectangleF.Inflate(r, w, w), c1, c2, 0f))
-                using (var pen = new Pen(lb, w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawArc(pen, r, start, sweep * f);
-            }
-
-            // Ölçek yazıları
-            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
-            float labelR = r.Width / 2 - w - Theme.S(14);
-            for (int i = 0; i < Marks.Length; i++)
-            {
-                double ang = (start + sweep * i / (Marks.Length - 1)) * Math.PI / 180;
-                float lx = cx + (float)Math.Cos(ang) * labelR, ly = cy + (float)Math.Sin(ang) * labelR;
-                Theme.Draw(g, Marks[i].ToString(), Theme.F(7.5f), Theme.Muted, new RectangleF(lx - Theme.S(20), ly - Theme.S(9), Theme.S(40), Theme.S(18)));
-            }
-
-            // İbre
-            double na = (start + sweep * f) * Math.PI / 180;
-            float nl = labelR - Theme.S(16);
-            var tip = new PointF(cx + (float)Math.Cos(na) * nl, cy + (float)Math.Sin(na) * nl);
-            var n1 = new PointF(cx + (float)Math.Cos(na + Math.PI / 2) * Theme.S(4), cy + (float)Math.Sin(na + Math.PI / 2) * Theme.S(4));
-            var n2 = new PointF(cx + (float)Math.Cos(na - Math.PI / 2) * Theme.S(4), cy + (float)Math.Sin(na - Math.PI / 2) * Theme.S(4));
-            using (var lb = new LinearGradientBrush(new PointF(cx, cy), tip, Color.FromArgb(0, Theme.Text), Theme.Text))
-                g.FillPolygon(lb, new[] { n1, tip, n2 });
-
-            // Değer
-            string vs = value >= 100 ? value.ToString("0") : value.ToString("0.0");
-            Theme.Draw(g, vs, Theme.F(22f, true), Theme.Text, new RectangleF(r.X, cy + Theme.S(18), r.Width, Theme.S(40)));
-            Theme.Draw(g, "Mbps", Theme.F(8.5f), Theme.Muted, new RectangleF(r.X, cy + Theme.S(56), r.Width, Theme.S(18)));
-            Theme.Draw(g, Caption, Theme.F(8f, true), Theme.Mix(Theme.Cyan, c2, ct), new RectangleF(r.X, cy + Theme.S(76), r.Width, Theme.S(18)));
+            float k = Animator.Ease(t), shift = Math.Min(Height, Theme.S(26)) * 0.5f;
+            var side = AlignRight ? StringAlignment.Far : StringAlignment.Near;
+            if (t < 1f) Theme.Draw(g, old, font, Theme.Mix(oldColor, BackColor, Math.Min(1f, k * 1.7f)), new RectangleF(0, -shift * k, Width, Height), side, valign);
+            Theme.Draw(g, shown, font, Theme.Mix(BackColor, color, k), new RectangleF(0, shift * (1 - k), Width, Height), side, valign);
         }
     }
 
-    /// <summary>Yuvarlatılmış düğme: dolu (gradyan) veya çerçeveli.</summary>
-    internal sealed class PillButton : XControl
+    /// <summary>
+    /// Hız testi: büyük sayı ve ölçülen anlık hızın çizgisi. İndirme beyaz, yükleme akım renginde çizilir;
+    /// ölçek en yüksek değere göre yumuşakça büyür.
+    /// </summary>
+    internal sealed class SpeedTrace : XControl
     {
-        public bool Primary;
+        private const int Samples = 56;
+        private readonly List<float> down = new List<float>(), up = new List<float>();
+        private double target, value;
+        private float top = 10f;
+        private int skipped;
+        private string caption = "Mbps, henüz ölçülmedi";
+        public bool Empty = true;
 
-        public PillButton(string text, bool primary) { Text = text; Primary = primary; }
+        public SpeedTrace() { Cursor = Cursors.Default; AccessibleRole = AccessibleRole.Graphic; MakePassive(); }
+
+        public string Caption { get { return caption; } set { caption = value; AccessibleName = value; Invalidate(); } }
+
+        public void Clear() { down.Clear(); up.Clear(); skipped = 0; target = value = 0; top = 10f; Empty = false; Invalidate(); }
+
+        public void Add(double mbps, bool upload)
+        {
+            target = Math.Max(0, mbps);
+            // Yüklemenin ilk anı hattı değil, dolan tamponu gösterir: çizgiye girmez
+            if (upload && skipped < 2) { skipped++; StartAnim(); return; }
+            (upload ? up : down).Add((float)target);
+            StartAnim();
+        }
+
+        /// <summary>Sonucu yazar; çizgi olduğu gibi kalır.</summary>
+        public void Show(double mbps) { target = Math.Max(0, mbps); Empty = false; StartAnim(); }
+
+        public void SetInstant(double v) { target = value = Math.Max(0, v); top = Peak(); Empty = false; Invalidate(); }
+
+        private float Peak() { return Math.Max(10f, down.Concat(up).DefaultIfEmpty(0f).Max()) * 1.08f; }
+
+        public override bool Animate(float dt)
+        {
+            bool more = base.Animate(dt);
+            float k = Animator.Enabled ? (float)(1 - Math.Exp(-dt * 7.5)) : 1f;
+            value += (target - value) * k;
+            if (Math.Abs(target - value) < Math.Max(0.02, target * 0.001)) value = target; else more = true;
+            float peak = Peak();
+            top += (peak - top) * k;
+            if (Math.Abs(peak - top) < peak * 0.002f) top = peak; else more = true;
+            return more;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Theme.Hq(g);
-            var r = new RectangleF(1, 1, Width - 2, Height - 2);
-            using (var p = Theme.Round(r, r.Height / 2))
+            string num = Empty ? "–" : value >= 100 ? value.ToString("0") : value.ToString("0.0");
+            Theme.Draw(g, num, Theme.F(50f), Empty ? Theme.Faint : Theme.Text, new RectangleF(-Theme.S(9), -Theme.S(8), Width + Theme.S(9), Theme.S(82)), StringAlignment.Near);
+            Theme.Draw(g, caption, Theme.F(10f), Theme.Muted, new RectangleF(-Theme.S(2), Theme.S(70), Width, Theme.S(22)), StringAlignment.Near);
+
+            var r = new RectangleF(0, Theme.S(106), Width - 1, Height - Theme.S(112));
+            using (var pen = new Pen(Theme.Line))
+                for (int i = 0; i < 3; i++) g.DrawLine(pen, r.X, r.Y + r.Height * i / 2, r.Right, r.Y + r.Height * i / 2);
+            Trace(g, r, up, Theme.Amp);
+            Trace(g, r, down, Theme.Text);
+        }
+
+        private void Trace(Graphics g, RectangleF r, List<float> v, Color c)
+        {
+            if (v.Count == 0) return;
+            float n = Math.Max(Samples, v.Count) - 1;
+            var pts = v.Select((x, i) => new PointF(r.X + r.Width * i / n, r.Bottom - r.Height * Math.Min(1f, x / top))).ToArray();
+            using (var pen = new Pen(c, Theme.S(2.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                if (pts.Length > 1) g.DrawCurve(pen, pts, 0.35f);
+            float d = Theme.S(4);
+            var end = pts[pts.Length - 1];
+            using (var b = new SolidBrush(c)) g.FillEllipse(b, end.X - d, end.Y - d, d * 2, d * 2);
+        }
+    }
+
+    /// <summary>Yumuşak köşeli düğme: ana iş altın dolgulu, diğerleri sadece çizgi. Basınca hafifçe çöker.</summary>
+    internal sealed class FlatButton : XControl
+    {
+        private bool primary;
+        private float fillT, pressT;
+        public float TextSize = 9.5f;
+        public bool Primary { get { return primary; } set { if (primary == value) return; primary = value; StartAnim(); } }
+
+        public FlatButton(string text, bool primary)
+        {
+            Text = text; this.primary = primary; fillT = primary ? 1 : 0;
+            AccessibleRole = AccessibleRole.PushButton;
+        }
+
+        public override bool Animate(float dt)
+        {
+            bool more = base.Animate(dt);
+            fillT = Animator.Toward(fillT, primary ? 1 : 0, dt / 0.22f, ref more);
+            pressT = Animator.Toward(pressT, Down ? 1 : 0, dt / (Down ? 0.06f : 0.18f), ref more);
+            return more;
+        }
+
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Theme.Hq(g);
+            float sink = Animator.Ease(pressT) * Theme.S(1.5f);
+            var r = new RectangleF(1 + sink, 1 + sink, Width - 3 - sink * 2, Height - 3 - sink * 2);
+            float f = Enabled ? Animator.Ease(fillT) : 0f, h = Animator.Ease(HoverT);
+            using (var p = Theme.Round(r, Math.Min(r.Height * 0.34f, Theme.S(15))))
             {
-                if (!Enabled)
+                if (f < 1f) using (var pen = new Pen(Color.FromArgb((int)(255 * (1 - f)), Theme.Mix(Enabled ? Theme.CardHi : Theme.Card, Theme.Faint, Enabled ? 0.35f + h * 0.65f : 0f)), 1.4f * Theme.Scale))
+                    g.DrawPath(pen, p);
+                if (f > 0f)
                 {
-                    using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
-                    Theme.Draw(g, Text, Theme.F(9f, true), Theme.Muted, r);
-                    return;
-                }
-                float h = Animator.Ease(HoverT);
-                if (Primary)
-                {
-                    Color a = Theme.Mix(Theme.Mix(Theme.Cyan, Color.White, 0.15f * h), Theme.Card, 0.25f * DownT);
-                    Color b2 = Theme.Mix(Theme.Mix(Theme.Purple, Color.White, 0.15f * h), Theme.Card, 0.25f * DownT);
-                    using (var lb = new LinearGradientBrush(r, a, b2, 0f)) g.FillPath(lb, p);
-                    Theme.Draw(g, Text, Theme.F(9f, true), Color.White, r);
-                }
-                else
-                {
-                    if (h > 0.01f) using (var b = new SolidBrush(Color.FromArgb((int)(255 * h), Theme.Mix(Theme.CardHi, Theme.Card, DownT)))) g.FillPath(b, p);
-                    using (var pen = new Pen(Theme.Mix(Theme.Line, Theme.Muted, h), Theme.S(1.2f))) g.DrawPath(pen, p);
-                    Theme.Draw(g, Text, Theme.F(9f, true), Theme.Text, r);
+                    int alpha = (int)(255 * f);
+                    var box = RectangleF.Inflate(r, 1, 1);
+                    using (var b = new LinearGradientBrush(box, Color.FromArgb(alpha, Theme.Mix(Theme.Amp, Color.White, h * 0.14f)), Color.FromArgb(alpha, Theme.Mix(Theme.Amp2, Theme.Amp, h * 0.4f)), 90f))
+                        g.FillPath(b, p);
                 }
             }
+            Theme.Draw(g, Text, Theme.F(TextSize, true), Enabled ? Theme.Mix(Theme.Text, Theme.OnAmp, f) : Theme.Faint, r);
+            DrawFocus(g, RectangleF.Inflate(r, -Theme.S(3), -Theme.S(3)), Theme.S(10), f > 0.5f ? Theme.OnAmp : Theme.Amp);
         }
     }
 
-    /// <summary>Başlık + değer gösteren küçük kart.</summary>
-    internal sealed class InfoCard : XControl
+    /// <summary>Alt alta satırlar; kutu yok, aralarını ince çizgi ayırır. Satır sayısı değişebilir.</summary>
+    internal sealed class RowList : Panel
     {
-        public string Title;
-        public string Value = "—";
-        public Color ValueColor = Theme.Text;
-        public string Glyph;
+        private readonly List<InfoRow> rows = new List<InfoRow>();
+        private readonly int rowHeight;
 
-        public InfoCard(string glyph, string title) { Glyph = glyph; Title = title; Cursor = Cursors.Default; }
+        public RowList(int rowHeight) { this.rowHeight = rowHeight; DoubleBuffered = true; BackColor = Theme.Bg; }
 
-        public void Set(string value, Color color) { Value = value; ValueColor = color; Invalidate(); }
+        /// <summary>Satırları bu adlarla kurar (aynıysa dokunmaz) ve yüksekliği ayarlar.</summary>
+        public IList<InfoRow> SetLabels(IList<string> labels)
+        {
+            if (labels.SequenceEqual(rows.Select(r => r.Label))) return rows;
+            SuspendLayout();
+            foreach (var r in rows) { Controls.Remove(r); r.Dispose(); }
+            rows.Clear();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var row = new InfoRow(labels[i], i < labels.Count - 1) { Bounds = new Rectangle(0, i * rowHeight, Width, rowHeight) };
+                rows.Add(row);
+                Controls.Add(row);
+            }
+            Height = labels.Count * rowHeight;
+            ResumeLayout();
+            return rows;
+        }
+    }
+
+    /// <summary>Ad solda, değer sağda; değer değişince yumuşakça yer değiştirir.</summary>
+    internal sealed class InfoRow : XControl
+    {
+        private readonly string label;
+        private readonly bool line;
+        public string Label { get { return label; } }
+        private string value = "–", old = "";
+        private Color color = Theme.Muted, oldColor = Theme.Muted;
+        private float t = 1f;
+
+        public InfoRow(string label, bool line)
+        {
+            this.label = label; this.line = line;
+            Cursor = Cursors.Default;
+            AccessibleRole = AccessibleRole.StaticText; AccessibleName = label;
+            MakePassive();
+        }
+
+        public void Set(string v, Color c)
+        {
+            v = v ?? "";
+            if (v == value && c == color) return;
+            t = v != value && Visible && Animator.Enabled ? 0f : 1f;
+            old = value; oldColor = color;
+            value = v; color = c;
+            AccessibleName = label + ": " + v;
+            StartAnim();
+        }
+
+        /// <summary>Hızla değişen sayılar için: geçiş yapmadan yazar.</summary>
+        public void SetLive(string v) { value = v; color = Theme.Text; t = 1f; AccessibleName = label + ": " + v; Invalidate(); }
+
+        public override bool Animate(float dt)
+        {
+            bool more = base.Animate(dt);
+            t = Animator.Toward(t, 1f, dt / 0.24f, ref more);
+            return more;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Theme.Hq(g);
-            var r = new RectangleF(0, 0, Width - 1, Height - 1);
-            using (var p = Theme.Round(r, Theme.S(12)))
-            using (var b = new SolidBrush(Theme.Card))
-                g.FillPath(b, p);
-            float ix = Theme.S(14);
-            Theme.Draw(g, Glyph, Theme.Icons(11), Theme.Cyan, new RectangleF(ix, Theme.S(10), Theme.S(18), Theme.S(18)));
-            Theme.Draw(g, Title.ToUpper(new System.Globalization.CultureInfo("tr-TR")), Theme.F(7.5f, true), Theme.Muted, new RectangleF(ix + Theme.S(24), Theme.S(10), Width - ix - Theme.S(30), Theme.S(18)), StringAlignment.Near);
-            Theme.Draw(g, Value, Theme.F(10.5f, true), ValueColor, new RectangleF(ix, Theme.S(32), Width - ix * 2, Height - Theme.S(38)), StringAlignment.Near, StringAlignment.Near);
+            float lw = Width * 0.42f, k = Animator.Ease(t), shift = Theme.S(9);
+            Theme.Draw(g, label, Theme.F(9.75f), Theme.Text, new RectangleF(-Theme.S(2), 0, lw, Height), StringAlignment.Near);
+            if (t < 1f) Theme.Draw(g, old, Theme.F(9.75f), Theme.Mix(oldColor, BackColor, Math.Min(1f, k * 1.7f)), new RectangleF(lw, -shift * k, Width - lw, Height), StringAlignment.Far);
+            Theme.Draw(g, value, Theme.F(9.75f), Theme.Mix(BackColor, color, k), new RectangleF(lw, shift * (1 - k), Width - lw, Height), StringAlignment.Far);
+            if (line) using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
         }
     }
 
-    /// <summary>Hız testi sonuç hücresi.</summary>
-    internal sealed class StatCell : XControl
+    /// <summary>Sayfa geçişi: yeni sayfanın görüntüsü kısa bir mesafe kayarak belirir, sonra gerçek sayfa kalır.</summary>
+    internal sealed class PageSlide : XControl
     {
-        public string Title, Unit, Value = "—", Extra = "";
-        public Color Accent;
+        private Bitmap shot;
+        private float t = 1f;
+        private int dir;
 
-        public StatCell(string title, string unit, Color accent) { Title = title; Unit = unit; Accent = accent; Cursor = Cursors.Default; }
+        public PageSlide() { Visible = false; Cursor = Cursors.Default; MakePassive(); }
 
-        public void Set(string value, string extra) { Value = value; Extra = extra ?? ""; Invalidate(); }
+        public void Play(Control page, int direction)
+        {
+            if (!Animator.Enabled || page.Width <= 0 || page.Height <= 0) return;
+            if (shot != null) shot.Dispose();
+            shot = new Bitmap(page.Width, page.Height);
+            page.DrawToBitmap(shot, new Rectangle(0, 0, page.Width, page.Height));
+            dir = direction; t = 0f;
+            Bounds = page.Bounds;
+            Visible = true;
+            BringToFront();
+            StartAnim();
+        }
+
+        public override bool Animate(float dt)
+        {
+            t = Math.Min(1f, t + dt / 0.2f);
+            if (t >= 1f)
+            {
+                Visible = false;
+                if (shot != null) { shot.Dispose(); shot = null; }
+                return false;
+            }
+            Invalidate();
+            return true;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; Theme.Hq(g);
-            Theme.Draw(g, Title, Theme.F(7.5f, true), Accent, new RectangleF(0, 0, Width, Theme.S(16)));
-            Theme.Draw(g, Value, Theme.F(14f, true), Theme.Text, new RectangleF(0, Theme.S(15), Width, Theme.S(28)));
-            Theme.Draw(g, Extra.Length > 0 ? Extra : Unit, Theme.F(7.5f), Theme.Muted, new RectangleF(0, Theme.S(42), Width, Theme.S(16)));
+            if (shot == null) return;
+            float k = 1 - (1 - t) * (1 - t) * (1 - t);
+            e.Graphics.DrawImageUnscaled(shot, 0, (int)Math.Round((1 - k) * Theme.S(18) * dir));
+            using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k)), Theme.Bg))) e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && shot != null) { shot.Dispose(); shot = null; }
+            base.Dispose(disposing);
         }
     }
 
@@ -617,7 +663,7 @@ namespace XRNet
         public TweakList(ToolTip tip)
         {
             this.tip = tip; Cursor = Cursors.Default;
-            SetStyle(ControlStyles.Selectable, true);
+            AccessibleRole = AccessibleRole.List; AccessibleName = "Ağ ayarları";
         }
 
         public void SetItems(List<Tweak> list) { items = list; ScrollTo(0, true); }
@@ -675,6 +721,15 @@ namespace XRNet
 
         protected override void OnMouseUp(MouseEventArgs e) { dragging = false; base.OnMouseUp(e); }
 
+        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            int rows = e.KeyCode == Keys.Down ? 1 : e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.PageDown ? 8 : e.KeyCode == Keys.PageUp ? -8 : 0;
+            if (rows != 0) { ScrollTo(targetY + rows * RowHeight, false); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (dragging)
@@ -704,31 +759,26 @@ namespace XRNet
             for (int i = first; i <= last; i++)
             {
                 var t = items[i];
-                var row = new RectangleF(0, i * rh - scrollY, rowW, rh - Theme.S(3));
-                using (var p = Theme.Round(row, Theme.S(7)))
-                using (var b = new SolidBrush(i == hoverRow ? Theme.CardHi : Theme.Card))
-                    g.FillPath(b, p);
+                var row = new RectangleF(0, i * rh - scrollY, rowW, rh);
+                if (i == hoverRow)
+                    using (var p = Theme.Round(row, Theme.S(8)))
+                    using (var b = new SolidBrush(Theme.Card))
+                        g.FillPath(b, p);
+                else if (i > 0 && i - 1 != hoverRow)
+                    using (var pen = new Pen(Theme.Card)) g.DrawLine(pen, Theme.S(8), row.Y, rowW - Theme.S(8), row.Y);
 
-                Color c; string chip;
+                Color c; string state;
                 switch (t.Status)
                 {
-                    case TweakStatus.Applied: c = Theme.Green; chip = "Hazır"; break;
-                    case TweakStatus.Missing: c = Theme.Amber; chip = "Eksik"; break;
-                    case TweakStatus.Failed: c = Theme.Red; chip = "Hata"; break;
-                    case TweakStatus.Unsupported: c = Theme.Muted; chip = "Yok"; break;
-                    default: c = Theme.Muted; chip = "…"; break;
+                    case TweakStatus.Applied: c = Theme.Muted; state = "hazır"; break;
+                    case TweakStatus.Missing: c = Theme.Amp; state = "eksik"; break;
+                    case TweakStatus.Failed: c = Theme.Red; state = "hata"; break;
+                    case TweakStatus.Unsupported: c = Theme.Muted; state = "bu PC'de yok"; break;
+                    default: c = Theme.Muted; state = "…"; break;
                 }
-                float d = Theme.S(7);
-                using (var b = new SolidBrush(c))
-                    g.FillEllipse(b, Theme.S(10), row.Y + (row.Height - d) / 2, d, d);
                 var titleColor = t.Status == TweakStatus.Unsupported ? Theme.Muted : Theme.Text;
-                Theme.Draw(g, t.Title, Theme.F(8.75f), titleColor, new RectangleF(Theme.S(26), row.Y, rowW - Theme.S(100), row.Height), StringAlignment.Near);
-
-                var chipR = new RectangleF(rowW - Theme.S(70), row.Y + Theme.S(4), Theme.S(60), row.Height - Theme.S(8));
-                using (var p = Theme.Round(chipR, chipR.Height / 2))
-                using (var b = new SolidBrush(Color.FromArgb(38, c)))
-                    g.FillPath(b, p);
-                Theme.Draw(g, chip, Theme.F(7.5f, true), c, chipR);
+                Theme.Draw(g, t.Title, Theme.F(9f), titleColor, new RectangleF(Theme.S(8), row.Y, rowW - Theme.S(104), row.Height), StringAlignment.Near);
+                Theme.Draw(g, state, Theme.F(8.75f), c, new RectangleF(rowW - Theme.S(98), row.Y, Theme.S(90), row.Height), StringAlignment.Far);
             }
 
             if (CanScroll)
@@ -739,17 +789,17 @@ namespace XRNet
                 using (var b = new SolidBrush(Theme.Card))
                     g.FillPath(b, p);
                 using (var p = Theme.Round(th, th.Width / 2))
-                using (var b = new SolidBrush(dragging ? Theme.Cyan : Theme.Muted))
+                using (var b = new SolidBrush(dragging ? Theme.Text : Theme.Faint))
                     g.FillPath(b, p);
             }
         }
     }
 
-    /// <summary>Açma/kapama anahtarı + yazı.</summary>
+    /// <summary>Açma/kapama anahtarı (şalterin küçüğü) + yazı. Kol yayla kapanır.</summary>
     internal sealed class Toggle : XControl
     {
         private bool on;
-        private float onT;
+        private float onT, vel;
         public event EventHandler CheckedChanged;
         public bool Checked
         {
@@ -759,16 +809,34 @@ namespace XRNet
                 if (on == value) return;
                 on = value;
                 if (IsHandleCreated && Visible) StartAnim(); else { onT = on ? 1 : 0; Invalidate(); }
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
                 var h = CheckedChanged; if (h != null) h(this, EventArgs.Empty);
             }
         }
 
         public Toggle(string text) { Text = text; }
 
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ToggleAccess(this); }
+
+        private sealed class ToggleAccess : ControlAccessibleObject
+        {
+            private readonly Toggle owner;
+            public ToggleAccess(Toggle t) : base(t) { owner = t; }
+            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+            public override AccessibleStates State { get { return base.State | (owner.on ? AccessibleStates.Checked : AccessibleStates.None); } }
+        }
+
         public override bool Animate(float dt)
         {
             bool more = base.Animate(dt);
-            onT = Animator.Toward(onT, on ? 1f : 0f, dt / 0.18f, ref more);
+            float goal = on ? 1f : 0f;
+            for (float left = Math.Min(dt, 0.05f); left > 0; left -= 0.008f)
+            {
+                float h = Math.Min(left, 0.008f);
+                vel += ((goal - onT) * 520f - vel * 24f) * h;
+                onT += vel * h;
+            }
+            if (!Animator.Enabled || (Math.Abs(goal - onT) < 0.004f && Math.Abs(vel) < 0.05f)) { onT = goal; vel = 0; } else more = true;
             return more;
         }
 
@@ -777,21 +845,22 @@ namespace XRNet
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Theme.Hq(g);
-            float h = Theme.S(18), w = Theme.S(34);
+            float w = Theme.S(42), h = Theme.S(24);
             var track = new RectangleF(1, (Height - h) / 2, w, h);
-            float t = Animator.Ease(onT);
-            using (var p = Theme.Round(track, h / 2))
-            {
-                using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
-                if (t > 0.01f)
-                    using (var lb = new LinearGradientBrush(track, Color.FromArgb((int)(255 * t), Theme.Cyan), Color.FromArgb((int)(255 * t), Theme.Purple), 0f))
-                        g.FillPath(lb, p);
-            }
-            float k = h - Theme.S(5);
-            float x0 = track.X + Theme.S(2.5f), x1 = track.Right - k - Theme.S(2.5f);
-            using (var b = new SolidBrush(Color.White))
-                g.FillEllipse(b, x0 + (x1 - x0) * t, track.Y + Theme.S(2.5f), k, k);
-            Theme.Draw(g, Text, Theme.F(8.75f), Theme.Mix(Theme.Muted, Theme.Text, HoverT), new RectangleF(w + Theme.S(10), 0, Width - w - Theme.S(10), Height), StringAlignment.Near);
+            HatPanel.DrawSmall(g, track, onT);
+            Theme.Draw(g, Text, Theme.F(9.5f), Theme.Text, new RectangleF(w + Theme.S(10), 0, Width - w - Theme.S(10), Height), StringAlignment.Near);
+            DrawFocus(g, new RectangleF(track.X - 1, track.Y - Theme.S(2), Width - 2, track.Height + Theme.S(4)), Theme.S(9));
+        }
+    }
+
+    /// <summary>Koyu ipucu balonu.</summary>
+    internal sealed class DarkTip : ToolTip
+    {
+        public DarkTip()
+        {
+            OwnerDraw = true;
+            BackColor = Theme.CardHi; ForeColor = Theme.Text;
+            Draw += (s, e) => { e.DrawBackground(); e.DrawBorder(); e.DrawText(TextFormatFlags.Left | TextFormatFlags.VerticalCenter); };
         }
     }
 
@@ -811,13 +880,39 @@ namespace XRNet
             MaxDropDownItems = 16;
         }
 
+        /// <summary>Çerçeveyi ve oku Windows açık renkle çizer; üstüne temaya uygunu çizilir.</summary>
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0xF && m.Msg != 0x317 && m.Msg != 0x318) return; // WM_PAINT, WM_PRINT, WM_PRINTCLIENT
+            using (var g = m.Msg == 0xF ? Graphics.FromHwnd(Handle) : Graphics.FromHdc(m.WParam))
+            {
+                int bw = SystemInformation.VerticalScrollBarWidth + 2;
+                using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, Width - bw, 0, bw, Height);
+                using (var p = new Pen(Theme.Card, 5)) g.DrawRectangle(p, 1, 1, Width - 3, Height - 3);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var corner = new GraphicsPath())
+                using (var bg = new SolidBrush(Theme.Bg))
+                using (var round = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), Theme.S(9)))
+                {
+                    corner.AddRectangle(new Rectangle(-1, -1, Width + 2, Height + 2));
+                    corner.AddPath(round, false);
+                    g.FillPath(bg, corner);
+                    using (var pen = new Pen(Focused ? Theme.Amp : Theme.Line)) g.DrawPath(pen, round);
+                }
+                float cx = Width - bw / 2f - 1, cy = Height / 2f + Theme.S(1), a = Theme.S(3.5f);
+                using (var pen = new Pen(Enabled ? Theme.Text : Theme.Muted, Theme.S(1.4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawLines(pen, new[] { new PointF(cx - a, cy - a / 2), new PointF(cx, cy + a / 2), new PointF(cx + a, cy - a / 2) });
+            }
+        }
+
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
             if (e.Index < 0) return;
             bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
             bool sel = (e.State & DrawItemState.Selected) != 0 && !edit;
             using (var b = new SolidBrush(sel ? Theme.CardHi : Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds);
-            Color fg = !Enabled ? Theme.Muted : sel ? Theme.Cyan : Theme.Text;
+            Color fg = !Enabled ? Theme.Muted : Theme.Text;
             var r = new Rectangle(e.Bounds.X + Theme.S(6), e.Bounds.Y, e.Bounds.Width - Theme.S(8), e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, r, fg,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -848,7 +943,7 @@ namespace XRNet
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = !e.Item.Enabled ? Theme.Muted : e.Item.Selected ? Theme.Cyan : Theme.Text;
+            e.TextColor = !e.Item.Enabled ? Theme.Muted : Theme.Text;
             // Açıklama (kısayol metni) sağa yaslı değil, sabit bir sütunda sola yaslı ve soluk çizilsin
             var mi = e.Item as ToolStripMenuItem;
             if (mi != null && mi.Tag is int && !string.IsNullOrEmpty(mi.ShortcutKeyDisplayString) && e.Text == mi.ShortcutKeyDisplayString)
@@ -888,13 +983,13 @@ namespace XRNet
                 Location = new Point(Theme.S(24), Theme.S(18)), Size = new Size(w - Theme.S(48), Theme.S(28)) };
             var bodyLbl = new Label { Text = body, Font = Theme.F(9.25f), ForeColor = Theme.Muted, AutoSize = false,
                 Location = new Point(Theme.S(24), Theme.S(52)), Size = new Size(w - Theme.S(48), bodySize.Height + Theme.S(4)) };
-            var ok = new PillButton(okText, true) { BackColor = Theme.Card, Size = new Size(Theme.S(130), Theme.S(36)) };
+            var ok = new FlatButton(okText, true) { BackColor = Theme.Card, Size = new Size(Theme.S(130), Theme.S(36)) };
             ok.Location = new Point(w - Theme.S(24) - ok.Width, ClientSize.Height - Theme.S(54));
             ok.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(titleLbl); Controls.Add(bodyLbl); Controls.Add(ok);
             if (cancelText != null)
             {
-                var cancel = new PillButton(cancelText, false) { BackColor = Theme.Card, Size = new Size(Theme.S(100), Theme.S(36)) };
+                var cancel = new FlatButton(cancelText, false) { BackColor = Theme.Card, Size = new Size(Theme.S(100), Theme.S(36)) };
                 cancel.Location = new Point(ok.Left - Theme.S(10) - cancel.Width, ok.Top);
                 cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
                 Controls.Add(cancel);
@@ -911,8 +1006,6 @@ namespace XRNet
         protected override void OnPaint(PaintEventArgs e)
         {
             using (var pen = new Pen(Theme.Line)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-            using (var b = new LinearGradientBrush(new Rectangle(0, 0, Width, Theme.S(3)), Theme.Cyan, Theme.Purple, 0f))
-                e.Graphics.FillRectangle(b, 0, 0, Width, Theme.S(3));
         }
 
         public static bool Ask(IWin32Window owner, string title, string body, string okText, string cancelText)

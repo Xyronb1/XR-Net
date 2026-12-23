@@ -36,11 +36,11 @@ namespace XRNet
 
         public ConnectMode Mode = ConnectMode.Auto;
         public string ProfileId = "tr-std";
-        public string CustomArgs = "-5 -q " + YandexDns;
+        public string CustomArgs = "-5 " + DnsPicker.Servers[0].Args;
         public string Dns = "auto";          // auto | yandex | custom | off
         public string DnsAddr = "77.88.8.8";
         public string DnsPort = "1253";
-        public bool Quic = true;
+        public bool Quic;                    // true: QUIC engellenir (-q)
         public bool MaxPayload;
         public bool BlacklistOn;
         public string Blacklist = DefaultBlacklist;
@@ -71,7 +71,7 @@ namespace XRNet
             new FlagInfo("HTTP hileleri", "-w", FlagArg.None, "-w", "HTTP'yi sadece 80'de değil, işlenen tüm portlarda ara"),
 
             new FlagInfo("HTTPS ve parçalama", "-e", FlagArg.Required, "-e 2", "HTTPS parçalama boyutu"),
-            new FlagInfo("HTTPS ve parçalama", "-q", FlagArg.None, "-q", "QUIC/HTTP3'ü engelle (tarayıcı TCP'ye düşer, DPI aşılabilir)"),
+            new FlagInfo("HTTPS ve parçalama", "-q", FlagArg.None, "-q", "QUIC/HTTP3'ü engelle (tarayıcı TCP'ye düşer)"),
             new FlagInfo("HTTPS ve parçalama", "--frag-by-sni", FlagArg.None, "--frag-by-sni", "TLS paketini SNI (site adı) değerinin hemen önünden böl"),
             new FlagInfo("HTTPS ve parçalama", "--native-frag", FlagArg.None, "--native-frag", "Pencere boyutunu küçültmeden parçala (daha hızlı)"),
             new FlagInfo("HTTPS ve parçalama", "--reverse-frag", FlagArg.None, "--reverse-frag", "Parçaları ters sırayla gönder"),
@@ -112,7 +112,7 @@ namespace XRNet
             if (!DnsModes.Contains(o.Dns)) o.Dns = "auto";
             o.DnsAddr = s.Get("opt.dnsAddr", o.DnsAddr);
             o.DnsPort = s.Get("opt.dnsPort", o.DnsPort);
-            o.Quic = s.GetBool("opt.quic", o.Quic);
+            o.Quic = s.GetBool("opt.blockQuic", o.Quic);
             o.MaxPayload = s.GetBool("opt.maxPayload", o.MaxPayload);
             o.BlacklistOn = s.GetBool("opt.blacklistOn", o.BlacklistOn);
             o.Blacklist = s.Get("opt.blacklist", o.Blacklist);
@@ -128,7 +128,7 @@ namespace XRNet
             s.Set("opt.dns", Dns);
             s.Set("opt.dnsAddr", DnsAddr.Trim());
             s.Set("opt.dnsPort", DnsPort.Trim());
-            s.SetBool("opt.quic", Quic);
+            s.SetBool("opt.blockQuic", Quic);
             s.SetBool("opt.maxPayload", MaxPayload);
             s.SetBool("opt.blacklistOn", BlacklistOn);
             s.Set("opt.blacklist", Blacklist);
@@ -143,8 +143,9 @@ namespace XRNet
             var tokens = Tokenize(p.Core);
             bool modern = tokens.Any(t => t == "-5" || t == "-6" || t == "-7" || t == "-8" || t == "-9");
 
-            if ((Dns == "auto" && p.UseDns) || Dns == "yandex") sb.Append(' ').Append(YandexDns);
-            else if (Dns == "custom") sb.Append(" --dns-addr ").Append(DnsAddr.Trim()).Append(" --dns-port ").Append(DnsPort.Trim());
+            if (Dns == "auto" && p.UseDns) sb.Append(' ').Append(DnsPicker.Servers[0].Args); // bağlanırken en iyi sunucuya çevrilir
+            else if (Dns == "yandex") sb.Append(' ').Append(YandexDns);
+            else if (Dns == "custom") sb.Append(" --dns-addr ").Append(DnsAddr.Trim()).Append(" --dns-port ").Append(DnsPort.Trim()).Append(!Quic && DnsPort.Trim() == DnsServer.QuicPort.ToString() ? " -q" : "");
 
             if (Quic && !tokens.Contains("-q") && !tokens.Contains("-9")) sb.Append(" -q");
             if (MaxPayload && !modern && !tokens.Contains("--max-payload")) sb.Append(" --max-payload");

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import kotlin.collections.ArrayDeque
 import kotlin.math.abs
 
 /** Hiz testi sonucu (Mbps, ms). -1 = olculemedi. */
@@ -66,7 +67,9 @@ class SpeedTest(private val onProgress: (phase: String, value: Double) -> Unit) 
 
     private fun transfer(upload: Boolean): Double {
         val streams = 4
-        val seconds = 8.0
+        // Yuklemenin ilk saniyeleri hatti degil, telefondaki tamponlarin dolusunu olcer: sayilmaz
+        val warm = if (upload) 3.5 else 0.0
+        val seconds = 8.0 + warm
         val total = AtomicLong()
         val stop = AtomicBoolean(false)
         val ex = Executors.newFixedThreadPool(streams)
@@ -83,19 +86,29 @@ class SpeedTest(private val onProgress: (phase: String, value: Double) -> Unit) 
                 }
             }
         }
-        var lastBytes = 0L
-        var lastT = t0
+        // Yuklemede veri once tampona toplu yazilir: 250 ms'lik dilimler bir bos bir dolu gorunur, daha uzun pencere hatti gosterir
+        val window = if (upload) 5 else 1
+        val marks = ArrayDeque(listOf(t0 to 0L))
+        var from = t0 to 0L
         var mbps = 0.0
         while (!cancelled.get()) {
             Thread.sleep(250)
             val now = System.nanoTime()
             val el = (now - t0) / 1e9
             val b = total.get()
-            // anlik hiz (son 250 ms) ekranda, sonuc tum surenin ortalamasi (ilk 1 sn haric degil: basit ve tutarli)
+            if (el < warm) {
+                from = now to b
+                marks.clear(); marks.addLast(from)
+                onProgress("up", 0.0)
+                continue
+            }
+            // anlik hiz ekranda, sonuc olculen surenin ortalamasi
+            val (lastT, lastBytes) = marks.first()
             val inst = (b - lastBytes) * 8 / ((now - lastT) / 1e9) / 1e6
-            lastBytes = b; lastT = now
+            marks.addLast(now to b)
+            if (marks.size > window) marks.removeFirst()
             onProgress(if (upload) "up" else "down", inst)
-            if (el >= seconds) { mbps = b * 8 / el / 1e6; break }
+            if (el >= seconds) { mbps = (b - from.second) * 8 / ((now - from.first) / 1e9) / 1e6; break }
         }
         stop.set(true)
         ex.shutdownNow()

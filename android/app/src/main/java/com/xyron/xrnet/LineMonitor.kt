@@ -71,6 +71,19 @@ class LineMonitor(ctx: Context, private val onChange: () -> Unit) {
     /** Hattin kendi DNS sunuculari (IPv4). */
     fun dns(): List<InetAddress> = link()?.dnsServers?.filterIsInstance<Inet4Address>() ?: emptyList()
 
+    /**
+     * Ayni hatta donuldugunu tanimak icin kisa kimlik (tur + DNS + ag gecidi). Wi-Fi adi okunmaz: konum izni ister.
+     * Hat henuz bilinmiyorsa null.
+     */
+    fun key(): String? {
+        val (caps, link) = synchronized(lines) { lines[current]?.let { it.caps to it.link } } ?: return null
+        if (caps == null || link == null) return null
+        val cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        val gateway = if (cell) "" else link.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress ?: ""
+        val dns = link.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        return "${if (cell) "m" else "w"}|$gateway|$dns"
+    }
+
     /** Ayarlarda elle yazilmis "Ozel DNS" sunucusu; yoksa null. */
     fun privateDnsHost(): String? = if (Build.VERSION.SDK_INT >= 28) link()?.privateDnsServerName else null
 

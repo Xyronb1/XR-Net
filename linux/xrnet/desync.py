@@ -28,6 +28,7 @@ SPLIT_CHOICES = ("none", "1", "2", "sni", "midsni")
 # (id, ad, yontem, DNS yonlendirme, otomatik taramada var mi)
 PROFILES = [
     ("tr-std",     "TR Standart + DNS",        {"tlsrec": True, "split": "sni"},                    True,  True),
+    ("dis-sni",    "Ters sıra SNI + DNS",      {"disorder": True, "split": "midsni"},               True,  True),
     ("tr-fake",    "Sahte paket TTL 5 + DNS",  {"fake": True, "fake_ttl": 5, "split": "sni"},       True,  True),
     ("tr-dis",     "Ters sıra + DNS",          {"disorder": True, "split": "1"},                    True,  True),
     ("tr-mix",     "Kayıt + ters sıra + DNS",  {"tlsrec": True, "disorder": True, "split": "midsni"}, True, True),
@@ -37,9 +38,12 @@ PROFILES = [
     ("tr-dis-n",   "Ters sıra",                {"disorder": True, "split": "1"},                    False, True),
     ("tr-fake-n",  "Sahte paket TTL 5",        {"fake": True, "fake_ttl": 5, "split": "sni"},       False, True),
     ("fake8",      "Sahte paket TTL 8 + DNS",  {"fake": True, "fake_ttl": 8, "split": "sni"},       True,  False),
-    ("dis-sni",    "Ters sıra SNI + DNS",      {"disorder": True, "split": "midsni"},               True,  False),
     ("dns-only",   "Sadece DNS",               {},                                                  True,  False),
 ]
+
+
+# Bir sitede secili yontem tutmazsa siradakiler: birbirine benzemeyenler once. dis-sni site adini hicbir pakette tam gostermez.
+RETRY_ORDER = ("tr-std", "dis-sni", "tr-split", "tr-mix", "tr-fake", "tr-dis")
 
 
 def full_method(m):

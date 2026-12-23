@@ -8,6 +8,9 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 
 /**
  * Bildirim panelindeki hizli ayarlar dugmesi (ucak modu gibi): tek dokunusla DPI ac/kapat.
@@ -15,21 +18,46 @@ import androidx.annotation.RequiresApi
  */
 @RequiresApi(24)
 class XrTileService : TileService() {
+    private var watching: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         XrState.init(this)
     }
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        Prefs(this).tileAdded = true
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        Prefs(this).tileAdded = false
+    }
+
     override fun onStartListening() {
         super.onStartListening()
-        render()
+        Prefs(this).tileAdded = true
+        // Panel acikken durum degisirse dugme de degissin; sistem acik panelde yeniden sormaz
+        watching?.cancel()
+        watching = MainScope().launch { XrState.state.collect { render() } }
+    }
+
+    override fun onStopListening() {
+        watching?.cancel()
+        watching = null
+        super.onStopListening()
+    }
+
+    override fun onDestroy() {
+        watching?.cancel()
+        super.onDestroy()
     }
 
     override fun onClick() {
         super.onClick()
         val s = XrState.state.value
-        if (s.active || s.phase == Phase.Working) {
+        if (s.engaged) {
             try { XrVpnService.stop(this) } catch (_: Exception) { openApp(autostart = false) }
             return
         }
@@ -46,15 +74,17 @@ class XrTileService : TileService() {
     private fun render() {
         val t = qsTile ?: return
         val s = XrState.state.value
-        t.state = if (s.active || s.phase == Phase.Working) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.state = if (s.engaged) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         t.label = "XR Net"
         val sub = when {
-            s.active && s.phase == Phase.On -> "DPI açık"
+            s.active && s.phase == Phase.On -> "Açık"
             s.active && s.phase == Phase.Error -> "İnternet yok"
-            s.active || s.phase == Phase.Working -> "Açılıyor…"
+            s.engaged -> "Bağlanıyor"
             else -> "Kapalı"
         }
-        if (Build.VERSION.SDK_INT >= 29) t.subtitle = sub else t.contentDescription = "XR Net: $sub"
+        if (Build.VERSION.SDK_INT >= 29) t.subtitle = sub
+        t.contentDescription = "XR Net"
+        if (Build.VERSION.SDK_INT >= 30) t.stateDescription = sub else t.contentDescription = "XR Net: $sub"
         t.updateTile()
     }
 

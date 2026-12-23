@@ -98,13 +98,47 @@ def tls_probe(host, method, upstreams, timeout=PROBE_TIMEOUT):
                 pass
 
 
-def probe_all(hosts, method, upstreams, timeout=PROBE_TIMEOUT):
-    """Tum siteleri paralel test eder; sonuclar hosts sirasiyla. Toplam sure ~timeout."""
+RAW_TARGETS = (("1.1.1.1", 443), ("8.8.8.8", 443), ("77.88.8.8", 443))
+
+
+def raw_net_up(timeout=3.0):
+    """DNS kullanmadan, dogrudan IP'ye TCP ile hat var mi; ilk acilan yeter."""
+    done, left, up = threading.Event(), [len(RAW_TARGETS)], []
+
+    def work(dst):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            common.mark_socket(s)
+            s.settimeout(timeout)
+            s.connect(dst)
+            up.append(dst)
+            done.set()
+        except OSError:
+            pass
+        finally:
+            s.close()
+            left[0] -= 1
+            if left[0] <= 0:
+                done.set()
+
+    for dst in RAW_TARGETS:
+        t = threading.Thread(target=work, args=(dst,))
+        t.daemon = True
+        t.start()
+    done.wait(timeout + 0.5)
+    return bool(up)
+
+
+def probe_all(hosts, method, upstreams, timeout=PROBE_TIMEOUT, method_for=None):
+    """Tum siteleri paralel test eder; sonuclar hosts sirasiyla. Toplam sure ~timeout.
+
+    method_for: siteye ozel yontem veren islev (proxy'nin ogrendikleri); yoksa hepsi method ile denenir.
+    """
     results = [None] * len(hosts)
 
     def work(i, h):
         try:
-            results[i] = tls_probe(h, method, upstreams, timeout)
+            results[i] = tls_probe(h, method_for(h) if method_for else method, upstreams, timeout)
         except Exception as e:
             results[i] = Result(h, False, str(e))
 

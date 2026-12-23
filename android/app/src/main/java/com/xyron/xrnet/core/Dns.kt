@@ -8,8 +8,11 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
@@ -28,23 +31,28 @@ private class Upstream(val name: String, val trusted: Boolean, val ask: (q: Byte
 
 /**
  * DNS yonlendirici: tunele giren butun DNS sorgularini kendisi cozer.
- *  1. Yandex DNS'in standart disi portu (1253): saglayicinin DNS engeli ve 53'u dinleyen araya girme isi atlanir.
- *  2. Sifreli DNS (DoH, 1.1.1.1 / 8.8.8.8): 1253'u kapatan mobil hatlarda devreye girer.
- *  3. Hattin kendi DNS'i ve 1.1.1.1:53: hepsi susarsa en azindan engelsiz siteler acilsin, internet kesilmesin.
+ *  1. OpenDNS (443) ve sifreli Google DNS: saglayicinin DNS engeli atlanir. Ikisi de sorana YAKIN sunucuyu dondurur;
+ *     Quad9 ve Yandex oyle yapmadigi icin Roblox resimleri, TikTok, Steam gibi siteler 10 ms yerine 50-75 ms uzaktaki
+ *     sunuculardan geliyordu (2026-12-23 olcumu). O ikisi artik sadece yedek.
+ *  2. Hattin kendi DNS'i ve 1.1.1.1:53: hepsi susarsa en azindan engelsiz siteler acilsin, internet kesilmesin.
  * Kaynaklar arka arkaya degil kademeli olarak birlikte denenir: ilki gecikirse digeri baslar, ilk gecerli cevap
  * kazanir. (Sirayla denemek kotu hatta sorgu basina 5+ sn surer, telefon da "internet yok" derdi.)
+ * Eksik cevap (takma ad var, IP yok) kabul edilmez, siradakine sorulur: Yandex, Roblox'un resim sunucusuna
+ * (tr.rbxcdn.com) boyle cevap verdigi icin oyun resimleri yuklenmiyordu.
  * IPv6 (AAAA) ve HTTPS kaydi sorgularina bos cevap doner: tunel sadece IPv4 tasir.
  */
-class DnsForwarder(private val hooks: NetHooks) : Closeable {
+class DnsForwarder(private val hooks: NetHooks, private val isBlocked: (String) -> Boolean = { false }) : Closeable {
     private val pool = Executors.newCachedThreadPool { r -> Thread(null, r, "xr-dns", 128 * 1024).apply { isDaemon = true } }
     private val cloudflare = DohClient("1.1.1.1", hooks)
     private val google = DohClient("8.8.8.8", hooks)
 
     private val trusted = listOf(
-        Upstream("Yandex", true) { q, n -> udp(InetSocketAddress("77.88.8.8", 1253), q, n) },
-        Upstream("Yandex 2", true) { q, n -> udp(InetSocketAddress("77.88.8.1", 1253), q, n) },
-        Upstream("Cloudflare (şifreli)", true) { q, n -> cloudflare.query(q, n) },
+        Upstream("OpenDNS", true) { q, n -> udp(InetSocketAddress("208.67.222.222", 443), q, n) },
         Upstream("Google (şifreli)", true) { q, n -> google.query(q, n) },
+        Upstream("OpenDNS 2", true) { q, n -> udp(InetSocketAddress("208.67.220.220", 443), q, n) },
+        Upstream("Quad9", true) { q, n -> udp(InetSocketAddress("9.9.9.10", 9953), q, n) },
+        Upstream("Cloudflare (şifreli)", true) { q, n -> cloudflare.query(q, n) },
+        Upstream("Yandex", true) { q, n -> udp(InetSocketAddress("77.88.8.8", 1253), q, n) },
     )
     private val fallback = listOf(
         Upstream("hattın DNS'i", false) { q, n -> hooks.lineDns().firstNotNullOfOrNull { udp(InetSocketAddress(it, 53), q, n, 1500) } },
@@ -60,10 +68,76 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
     /** Gunluk icin: su an cevap veren kaynak. */
     val source: String get() = lastUsed?.name ?: "yok"
 
+    private class Cached(val answer: ByteArray, val freshUntil: Long, val staleUntil: Long)
+
+    /** Soru -> son cevap. */
+    private val cache = ConcurrentHashMap<String, Cached>()
+    /** Su an sorulan sorular: ayni anda gelen ayni soru ikinci kez disari gitmez. */
+    private val inFlight = ConcurrentHashMap<String, FutureTask<ByteArray?>>()
+    /** Engelli sitelerin adresleri: bunlara QUIC gonderilmez, uygulama bolunebilen TCP'ye doner. */
+    private val blockedAddresses: MutableSet<InetAddress> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    fun isBlockedAddress(a: InetAddress) = a in blockedAddresses
+
     fun resolve(q: ByteArray, len: Int): ByteArray? {
         if (len < 12) return null
         val qtype = questionType(q, len)
         if (qtype == 28 || qtype == 64 || qtype == 65) return emptyAnswer(q, len)
+        val key = questionKey(q, len) ?: return ask(q, len)
+        val hit = cache[key]
+        val t = now()
+        if (hit != null && t < hit.freshUntil) return hit.answer.forQuery(q, ((hit.freshUntil - t) / 1000).toInt() + 1)
+        val task = FutureTask { lookup(q.copyOf(len), len, key, hit) }
+        val running = inFlight.putIfAbsent(key, task)
+        if (hit != null && t < hit.freshUntil + CACHE_GRACE_MS) {
+            // Yeni bitmis cevap: uygulama beklemesin, tazesi arkadan gelsin
+            if (running == null) try { pool.execute { runTask(key, task) } } catch (_: Throwable) { inFlight.remove(key, task) }
+            return hit.answer.forQuery(q, STALE_TTL)
+        }
+        if (running == null) runTask(key, task)
+        return try { (running ?: task).get(TOTAL_MS + OUTAGE_MS, TimeUnit.MILLISECONDS)?.forQuery(q, null) } catch (_: Exception) { null }
+    }
+
+    private fun runTask(key: String, task: FutureTask<ByteArray?>) {
+        try { task.run() } finally { inFlight.remove(key, task) }
+    }
+
+    private fun lookup(q: ByteArray, len: Int, key: String, hit: Cached?): ByteArray? {
+        val start = now()
+        var ans = ask(q, len)
+        // Kaynaklarin hepsi aninda hata verdiyse hat o an yok demektir: eski cevap da yoksa hattin donmesini bekle
+        while (ans == null && (hit == null || now() >= hit.staleUntil) && now() - start < OUTAGE_MS) {
+            Thread.sleep(250)
+            ans = ask(q, len)
+        }
+        if (ans != null && Ip.u8(ans, 3) and 0x0f == 0) {
+            questionName(q, len)?.let { if (isBlocked(it)) rememberBlocked(ans) }
+            val ttl = minTtl(ans)
+            // Kesik (TC) cevap saklanmaz: uygulama ayni soruyu TCP'den tekrar sorar
+            if (ttl > 0 && Ip.u8(ans, 2) and 0x02 == 0) {
+                if (cache.size > CACHE_MAX) cache.clear()
+                cache[key] = Cached(ans, now() + ttl.coerceIn(CACHE_TTL_MIN, CACHE_TTL_MAX) * 1000L, now() + CACHE_STALE_MS)
+            }
+            return ans
+        }
+        val failed = ans == null || Ip.u8(ans, 3) and 0x0f != 3 // "boyle bir site yok" gecerli bir cevaptir
+        // Kaynaklar bir an sustu: suresi gecmis cevap verilir, adres genelde hala dogrudur
+        if (failed && hit != null && now() < hit.staleUntil) return hit.answer.forQuery(q, STALE_TTL)
+        return ans
+    }
+
+    private fun rememberBlocked(ans: ByteArray) {
+        if (blockedAddresses.size > 2000) blockedAddresses.clear()
+        blockedAddresses.addAll(parseA(ans))
+    }
+
+    /** Cevabin kopyasi: soranin sorgu kimligi ve ([ttl] verildiyse) kalan omru ile. */
+    private fun ByteArray.forQuery(q: ByteArray, ttl: Int?) = copyOf().also {
+        it[0] = q[0]; it[1] = q[1]
+        if (ttl != null) setTtl(it, ttl)
+    }
+
+    private fun ask(q: ByteArray, len: Int): ByteArray? {
         val order = ArrayList<Upstream>()
         order.add(preferred)
         trusted.filterTo(order) { it !== preferred }
@@ -74,6 +148,7 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
         var failed = 0
         var fallbackStarted = false
         var refused: ByteArray? = null
+        var partial: ByteArray? = null
         fun launch(u: Upstream) {
             try {
                 pool.execute { results.add(u to try { u.ask(q, len) } catch (_: Exception) { null }) }
@@ -85,6 +160,8 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
             val el = now() - start
             if (el >= TOTAL_MS) break
             while (started < order.size && (el >= started * HEDGE_MS || failed >= started)) launch(order[started++])
+            // Guvenilir kaynaklarin hepsi eksik diyorsa cevap odur; saglayicinin DNS'ine sorup sahte adres alma
+            if (partial != null && failed >= order.size) return partial
             if (!fallbackStarted && (el >= (if (degraded) HEDGE_MS else FALLBACK_AFTER_MS) || failed >= order.size)) {
                 fallbackStarted = true
                 fallback.forEach(::launch)
@@ -96,18 +173,22 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
             if (ans == null) { failed++; continue }
             val rcode = Ip.u8(ans, 3) and 0x0f
             if (rcode != 0 && rcode != 3) { refused = ans; failed++; continue } // SERVFAIL/REFUSED: digerine sor
-            if (u.trusted) { preferred = u; degradedUntil = 0 } else degradedUntil = now() + DEGRADED_MS
+            if (dangling(ans)) { if (u.trusted) partial = ans; failed++; continue }
+            // Baskasinin eksik biraktigi tek bir ad icin genel tercih degismesin
+            if (u.trusted) { if (partial == null) preferred = u; degradedUntil = 0 } else degradedUntil = now() + DEGRADED_MS
             if (lastUsed?.trusted != u.trusted) hooks.log("DNS: ${u.name} cevap veriyor" + if (u.trusted) "" else " (engelsiz DNS'lere ulaşılamıyor)")
             lastUsed = u
             return ans
         }
-        return refused
+        return partial ?: refused
     }
 
     /** Ag degisince eski hattin tercihleri gecersiz. */
     fun reset() {
         preferred = trusted[0]
         degradedUntil = 0
+        cache.clear()
+        blockedAddresses.clear()
         cloudflare.close(); google.close()
     }
 
@@ -144,11 +225,20 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
 
     companion object {
         /** Bir kaynak bu kadar surede cevap vermezse siradaki de baslatilir. */
-        private const val HEDGE_MS = 350L
+        private const val HEDGE_MS = 200L
         private const val FALLBACK_AFTER_MS = 2200L
         /** Android bir sorguyu 5 sn bekler; ondan once karar verilmeli. */
         private const val TOTAL_MS = 4500L
+        private const val OUTAGE_MS = 3_000L
         private const val DEGRADED_MS = 60_000L
+        private const val CACHE_MAX = 2000
+        /** 10-20 sn omurlu kayitlar her tiklamada yeniden sorulmasin. */
+        private const val CACHE_TTL_MIN = 30
+        private const val CACHE_TTL_MAX = 900
+        /** Omru biten cevap bu sure boyunca hemen verilir, tazesi arkadan sorulur. */
+        private const val CACHE_GRACE_MS = 300_000L
+        private const val STALE_TTL = 5
+        private const val CACHE_STALE_MS = 3_600_000L
 
         private fun now() = System.nanoTime() / 1_000_000
 
@@ -158,6 +248,65 @@ class DnsForwarder(private val hooks: NetHooks) : Closeable {
             val p = skipName(q, 12, len)
             return if (p + 2 <= len) Ip.u16(q, p) else -1
         }
+
+        /**
+         * Onbellek anahtari: sorunun kimlik disindaki butun baytlari (EDNS dahil), yani sadece birebir ayni soru
+         * eslesir. Tek sorulu normal sorgu degilse null.
+         */
+        private fun questionKey(q: ByteArray, len: Int): String? =
+            if (Ip.u16(q, 4) == 1 && Ip.u16(q, 6) == 0) String(q, 2, len - 2, Charsets.ISO_8859_1) else null
+
+        /** Cevap kayitlarinin en kisa omru (sn); kayit yoksa ya da okunamazsa 0. */
+        fun minTtl(r: ByteArray): Int {
+            try {
+                var p = 12
+                repeat(Ip.u16(r, 4)) { p = skipName(r, p, r.size) + 4 }
+                var min = Int.MAX_VALUE
+                repeat(Ip.u16(r, 6)) {
+                    p = skipName(r, p, r.size)
+                    val ttl = (Ip.u16(r, p + 4) shl 16) or Ip.u16(r, p + 6)
+                    if (ttl in 0 until min) min = ttl
+                    p += 10 + Ip.u16(r, p + 8)
+                }
+                return if (min == Int.MAX_VALUE) 0 else min
+            } catch (_: IndexOutOfBoundsException) {
+                return 0
+            }
+        }
+
+        /** Butun cevap kayitlarinin omrunu en cok [ttl] saniye yapar. */
+        fun setTtl(r: ByteArray, ttl: Int) {
+            try {
+                var p = 12
+                repeat(Ip.u16(r, 4)) { p = skipName(r, p, r.size) + 4 }
+                repeat(Ip.u16(r, 6)) {
+                    p = skipName(r, p, r.size)
+                    val old = (Ip.u16(r, p + 4) shl 16) or Ip.u16(r, p + 6)
+                    if (old < 0 || old > ttl) { Ip.put16(r, p + 4, ttl ushr 16); Ip.put16(r, p + 6, ttl) }
+                    p += 10 + Ip.u16(r, p + 8)
+                }
+            } catch (_: IndexOutOfBoundsException) {
+            }
+        }
+
+        /** Sorulan alan adi (kucuk harf); okunamazsa null. */
+        fun questionName(q: ByteArray, len: Int): String? {
+            val sb = StringBuilder()
+            var p = 12
+            while (p < len) {
+                val l = Ip.u8(q, p)
+                if (l == 0) return sb.toString().lowercase()
+                if (l > 63 || p + 1 + l > len) return null
+                if (sb.isNotEmpty()) sb.append('.')
+                sb.append(String(q, p + 1, l, Charsets.US_ASCII))
+                p += 1 + l
+            }
+            return null
+        }
+
+        /** Eksik cevap: A sorgusuna takma ad (CNAME) donmus ama IP yok. */
+        fun dangling(r: ByteArray): Boolean = r.size >= 12 && Ip.u8(r, 3) and 0x0f == 0 && Ip.u8(r, 2) and 0x02 == 0 &&
+            Ip.u16(r, 6) > 0 && questionType(r, r.size) == 1 && parseA(r).isEmpty()
 
         /** Soruyu aynen geri koyan, cevapsiz (NOERROR) DNS yaniti. */
         fun emptyAnswer(q: ByteArray, len: Int): ByteArray {

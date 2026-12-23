@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
@@ -35,9 +36,10 @@ import java.util.concurrent.atomic.AtomicLong
  * hev-socks5-tunnel buraya baglanir; biz de hedefe telefonun kendi TCP'siyle baglanip ilk paketi
  * (TLS ClientHello / HTTP istegi) secilen yontemle bolerek yollariz. ByeDPI'in Android'deki yapisi da budur.
  *
- * Site acilmazsa (baglanti kesildi, cevap gelmedi, TLS uyarisi) ayni hedefe yeni soketle siradaki yontem
- * denenir; calisan yontem o site icin hatirlanir. Son deneme her zaman hic dokunulmamis baglantidir: bolmeyi
- * kaldirmayan bir hatta bile XR Net'siz acilan her yer XR Net aciken de acilir.
+ * Engelli oldugu bilinmeyen sitelere dokunulmaz ([Sites]). Site acilmazsa (baglanti kesildi, TLS uyarisi) ayni
+ * hedefe yeni soketle siradaki yontem denenir; sadece cevap gecikiyorsa ilk baglanti KAPATILMAZ, digeri onunla yarisir
+ * ve ilk cevap veren kazanir: zayif sinyalde calisan baglanti bosa gitmez. Tutan yontem o site icin hatirlanir.
+ * Denemelerden biri her zaman hic dokunulmamis istektir: XR Net'siz acilan her yer XR Net aciken de acilir.
  *
  * Android'e bagli degil: ayni kod Linux'ta test duzeneginde calisir (LinuxHarness).
  */
@@ -53,6 +55,10 @@ class SocksServer(
     private val fakeDns: String? = null,
     /** Ayni anda en cok bu kadar TCP baglantisi: yuzlerce baglanti acan uygulama (torrent) bellegi bitirip servisi cokertmesin. */
     maxTcp: Int = 600,
+    /** Kullanicinin listesindeki siteler; engelli kabul edilir. */
+    private val userSites: Set<String> = emptySet(),
+    /** Yontemi kullanici elle sectiyse her siteye uygulanir. */
+    private val everySite: Boolean = false,
 ) {
     private val tcpSlots = Semaphore(maxTcp)
     /** TCP'ye ek pay: baglantilar dolsa bile DNS ve UDP calismaya devam eder. */
@@ -61,14 +67,13 @@ class SocksServer(
     private val server = ServerSocket()
     val port: Int get() = server.localPort
     @Volatile private var running = false
-    @Volatile var blockQuic = true
 
     private val pool = Executors.newCachedThreadPool(object : ThreadFactory {
         private val n = AtomicInteger()
         override fun newThread(r: Runnable) = Thread(null, r, "xr-" + n.incrementAndGet(), 256 * 1024).apply { isDaemon = true }
     })
     private val open: MutableSet<Closeable> = Collections.newSetFromMap(ConcurrentHashMap()) // newKeySet API 24 ister
-    val dns = DnsForwarder(hooks)
+    val dns = DnsForwarder(hooks) { Sites.blocked(it, userSites) }
     private val udpSel: Selector = Selector.open()
     private val udpQueue = ConcurrentLinkedQueue<Pair<DatagramChannel, Assoc>>()
 
@@ -98,7 +103,7 @@ class SocksServer(
         server.bind(InetSocketAddress(LOOPBACK, bindPort), 512)
         running = true
         Thread({ acceptLoop() }, "xr-socks").apply { isDaemon = true; start() }
-        Thread({ udpLoop() }, "xr-udp").apply { isDaemon = true; start() }
+        Thread({ hooks.realtime(); udpLoop() }, "xr-udp").apply { isDaemon = true; start() }
     }
 
     fun stop() {
@@ -115,9 +120,23 @@ class SocksServer(
     fun networkChanged() {
         siteMethods.clear()
         siteFailed.clear()
+        responseMs = 0
         plainWins.set(0)
         splitWins.set(0)
         dns.reset()
+    }
+
+    /** Ogrenilen site yontemleri ("site=yontem"): ayni hatta bir sonraki acilis denemesiz baslasin diye saklanir. */
+    fun exportMethods(max: Int = 300): Set<String> = siteMethods.entries
+        .filter { it.value != Desync.PLAIN } // tek seferlik bir aksama "bu sitede bolme" diye kalici olmasin
+        .take(max).mapTo(HashSet()) { "${it.key}=${it.value.id}" }
+
+    fun importMethods(saved: Set<String>) {
+        for (line in saved) {
+            val m = Desync.find(line.substringAfter('=', "")) ?: continue
+            if (m.needsTtl && !hooks.canSetTtl()) continue
+            siteMethods.putIfAbsent(line.substringBefore('='), m)
+        }
     }
 
     /** Bu hat bolunmus istekleri gecirmiyor mu (dokunulmamis istek calisiyor, bolunmusler calismiyor). */
@@ -217,17 +236,30 @@ class SocksServer(
 
     // ---- TCP ----
 
-    private fun openSocket(target: InetSocketAddress): Socket? {
-        val s = Socket()
-        return try {
-            if (!hooks.protect(s)) throw IOException("protect")
-            s.connect(target, CONNECT_TIMEOUT)
-            s
-        } catch (_: Exception) {
-            closeQuietly(s)
-            null
+    /**
+     * Hedefe tunel disindan baglanir. Hat degisirken telefonda birkac saniye hic cikis yolu olmaz; baglantiyi o anda
+     * reddetmek uygulamalarda "baglanti koptu" diye gorunur, o yuzden yol geri gelene kadar beklenir.
+     */
+    private fun dial(target: InetSocketAddress): Socket {
+        val start = System.nanoTime()
+        while (true) {
+            val s = Socket()
+            open.add(s)
+            try {
+                if (!running) throw IOException("durduruldu")
+                if (!hooks.protect(s)) throw IOException("protect")
+                s.connect(target, CONNECT_TIMEOUT)
+                return s
+            } catch (e: Exception) {
+                closeQuietly(s); open.remove(s)
+                val waited = (System.nanoTime() - start) / 1_000_000
+                if (!running || waited > OUTAGE_MS || target.address !is Inet4Address || !noRoute(e)) throw e
+            }
+            Thread.sleep(200)
         }
     }
+
+    private fun openSocket(target: InetSocketAddress): Socket? = try { dial(target) } catch (_: Exception) { null }
 
     private fun connect(c: Socket, cin: InputStream, cout: OutputStream, req: Request) {
         val target = InetSocketAddress(req.addr, req.port)
@@ -246,14 +278,9 @@ class SocksServer(
     }
 
     private fun connectTo(c: Socket, cin: InputStream, cout: OutputStream, target: InetSocketAddress) {
-        val s = Socket()
-        open.add(s)
-        try {
-            if (!running) throw IOException("durduruldu")
-            if (!hooks.protect(s)) throw IOException("protect")
-            s.connect(target, CONNECT_TIMEOUT)
+        val s = try {
+            dial(target)
         } catch (e: Exception) {
-            closeQuietly(s); open.remove(s)
             if (e.message == "protect" && tcpProtectWarned.compareAndSet(false, true)) hooks.log("TCP soketi tünel dışına alınamadı")
             reply(cout, if (e is ConnectException) 5 else 4)
             return
@@ -339,7 +366,7 @@ class SocksServer(
                         cout.write(ex.resp, 0, ex.n); cout.flush()
                         bytesDown.addAndGet(ex.n.toLong())
                     } else if (tls || http) {
-                        val m = attemptPlan(null).first()
+                        val m = attemptPlan(if (tls) Desync.parseSni(d, d.size).first else Desync.httpHost(d), http).first()
                         if (tls) Desync.sendTls(s, s.getOutputStream(), d, m, hooks) else Desync.sendHttp(s, s.getOutputStream(), d, m, hooks)
                     } else {
                         s.getOutputStream().write(d)
@@ -374,8 +401,11 @@ class SocksServer(
 
     private class Exchange(val sock: Socket, val resp: ByteArray, val n: Int)
 
-    /** Ilk istek icin denenecek yontem sirasi: siteye ozel hatirlanan, genel yontem, sonra ByeDPI tarzi liste. */
-    private fun attemptPlan(host: String?): List<Method> {
+    /**
+     * Ilk istek icin denenecek yontem sirasi. Bilinen site kendi yontemiyle, engelli listesindekiler genel yontemle,
+     * digerleri dokunulmamis istekle baslar; sonra ByeDPI tarzi liste gelir.
+     */
+    private fun attemptPlan(host: String?, http: Boolean = false): List<Method> {
         val known = host?.let { siteMethods[it] }
         val general = method()
         val retries = Desync.RETRY_ORDER.mapNotNull(Desync::find).filter { !it.needsTtl || hooks.canSetTtl() }
@@ -386,8 +416,9 @@ class SocksServer(
         for (m in listOf(general) + retries) if (m != known && m != Desync.PLAIN) split.add(m)
         val list = ArrayList<Method>()
         known?.let { list.add(it) }
-        // Hat bolmeyi bozuyorsa ya da genel yontem buysa once dokunulmamis istek
-        if (known != Desync.PLAIN && (general == Desync.PLAIN || splittingBroken)) list.add(Desync.PLAIN)
+        // Engellenen HTTP istegine saglayici sahte sayfa doner (hata gorunmez), o yuzden HTTP hep yontemle gider
+        val plainFirst = general == Desync.PLAIN || splittingBroken || !(everySite || http || Sites.methodFirst(host, userSites))
+        if (known == null && plainFirst) list.add(Desync.PLAIN)
         for (m in split) {
             // Dokunulmamis istege hep yer kalsin
             if (list.size < if (Desync.PLAIN in list) MAX_ATTEMPTS else MAX_ATTEMPTS - 1) list.add(m)
@@ -415,61 +446,129 @@ class SocksServer(
         siteFailed[host] = if (Desync.RETRY_ORDER.all { it in all }) emptySet() else all
     }
 
+    /** Bir denemenin sonucu; [ex] null ise baglanti kesildi. [alert]: sunucu TLS uyarisi dondurdu. */
+    private class Outcome(val index: Int, val method: Method, val ex: Exchange?, val alert: Boolean = false)
+
+    /** Son cevap surelerinin ortalamasi (ms): bu hatta ne kadar beklemenin "gecikme" sayilacagini belirler. */
+    @Volatile private var responseMs = 0L
+
+    /** HTTP'de sunucu cevabi hazirlarken bekletebilir; ayni istegi erken tekrarlama. */
+    private fun hedgeMs(tls: Boolean) = if (!tls) HTTP_HEDGE else if (responseMs == 0L) HEDGE_START else (responseMs * 3 + 300).coerceIn(HEDGE_MIN, HEDGE_MAX)
+
+    /** Istegi [m] ile yollayip ilk cevabi okur. Cevap [waitMs] icinde gelmezse SocketTimeoutException (soket acik kalir). */
+    private fun send(s: Socket, d: ByteArray, tls: Boolean, m: Method) =
+        if (tls) Desync.sendTls(s, s.getOutputStream(), d, m, hooks) else Desync.sendHttp(s, s.getOutputStream(), d, m, hooks)
+
+    private fun readFirst(s: Socket, tls: Boolean, waitMs: Int, i: Int, m: Method): Outcome {
+        val buf = ByteArray(16384)
+        s.soTimeout = waitMs.coerceAtLeast(1)
+        val n = s.getInputStream().read(buf)
+        if (n <= 0) return Outcome(i, m, null)
+        s.soTimeout = 0
+        return Outcome(i, m, Exchange(s, buf, n), tls && Ip.u8(buf, 0) == 0x15)
+    }
+
     /**
-     * Ilk istegi (ClientHello / HTTP) yontemle yollar ve sunucunun ilk cevabini bekler. Baglanti sifirlanir,
-     * kapanir ya da cevap gelmezse (DPI engeli) ayni hedefe yeni soketle sonraki yontemi dener.
+     * Ilk istegi (ClientHello / HTTP) yontemle yollar ve sunucunun ilk cevabini bekler. Baglanti kesilirse hemen,
+     * cevap gecikirse [hedgeMs] sonra ayni hedefe yeni soketle sonraki yontem de baslar; bekleyenler acik kalir, ilk
+     * cevap veren kazanir. TLS el sikismasini tekrarlamak zararsizdir: sunucu henuz istek almamistir.
      * Basarili yontem site icin hatirlanir. Hepsi basarisizsa null (soketler kapatilmis olur).
      */
     private fun firstExchange(s0: Socket, target: InetSocketAddress, d: ByteArray, tls: Boolean): Exchange? {
         val host = if (tls) Desync.parseSni(d, d.size).first else Desync.httpHost(d)
         // Tekrar gondermek sadece guvenli isteklerde: TLS el sikismasi ve GET/HEAD/OPTIONS
-        val plan = attemptPlan(host).let { if (tls || isSafeHttp(d)) it else it.take(1) }
-        var s = s0
-        val buf = ByteArray(16384)
-        val tried = ArrayList<Method>()
-        for ((i, m) in plan.withIndex()) {
-            if (!running) break
-            if (i > 0) {
-                closeQuietly(s); open.remove(s)
-                s = openSocket(target) ?: break
-                open.add(s)
-                retried.incrementAndGet()
-            }
-            tried.add(m)
-            try {
-                if (tls) Desync.sendTls(s, s.getOutputStream(), d, m, hooks) else Desync.sendHttp(s, s.getOutputStream(), d, m, hooks)
-                val last = i == plan.lastIndex
-                s.soTimeout = if (last) LAST_TIMEOUT else if (tls) TLS_TIMEOUT else HTTP_TIMEOUT
-                val n = s.getInputStream().read(buf)
-                // TLS uyarisi (0x15): sunucu bolunmus/bozulmus istegi kabul etmedi ya da araya girildi -> sonraki yontem
-                val alert = tls && n > 0 && Ip.u8(buf, 0) == 0x15
-                if (n > 0 && (!alert || last)) {
-                    s.soTimeout = 0
-                    if (tls && !alert && host != null) {
-                        if (m == Desync.PLAIN) { if (i > 0) plainWins.incrementAndGet() } else splitWins.incrementAndGet()
-                    }
-                    if (i > 0 && !alert) {
-                        hooks.log("${host ?: target.address.hostAddress}: ${m.name} ile açıldı (${i + 1}. deneme)")
-                        remember(host, m)
-                    }
-                    return Exchange(s, buf, n)
-                }
-            } catch (_: IOException) {
-            } catch (_: InterruptedException) {
-                break
-            }
+        val plan = attemptPlan(host, !tls).let { if (tls || isSafeHttp(d)) it else it.take(1) }
+        val socks = Collections.synchronizedList(ArrayList<Socket>())
+        val results = LinkedBlockingQueue<Outcome>()
+        val start = now()
+        var alertReply: Outcome? = null
+        var winner: Outcome? = null
+        var splitCut = false // bolunmus bir istek acikca reddedildi (gecikme degil)
+        socks.add(s0)
+
+        // Ilk deneme bu is parcaciginda: siteler neredeyse hep burada acilir, fazladan is parcacigi acilmaz
+        try {
+            send(s0, d, tls, plan[0])
+            results.add(readFirst(s0, tls, if (plan.size == 1) LAST_TIMEOUT else hedgeMs(tls).toInt(), 0, plan[0]))
+        } catch (_: SocketTimeoutException) {
+            if (plan.size > 1) pool.execute { results.add(tryRead(s0, tls, 0, plan[0])) } // yavas ama yasiyor: dinlemeye devam
+        } catch (_: IOException) {
+            results.add(Outcome(0, plan[0], null))
         }
-        closeQuietly(s); open.remove(s)
-        if (!running) return null
-        if (tls) rememberFailed(host, tried)
-        hooks.log("${host ?: target.address.hostAddress}: açılamadı (${tried.size} yöntem denendi)")
-        return null
+        var launched = 1
+        var finished = 0
+        try {
+            var nextAt = now()
+            while (running) {
+                if (launched < plan.size && finished == launched) nextAt = now() // bekleyen kalmadi
+                val limit = start + RACE_LIMIT
+                val wait = if (launched < plan.size) minOf(nextAt, limit) - now() else limit - now()
+                val r = if (wait > 0 || results.isNotEmpty()) results.poll(maxOf(wait, 0), TimeUnit.MILLISECONDS) else null
+                if (r != null) {
+                    finished++
+                    if (r.ex != null && !r.alert) { winner = r; break }
+                    if (r.alert && alertReply == null) alertReply = r
+                    if (r.method.touchesPackets) splitCut = true
+                    if (finished >= plan.size) break
+                    nextAt = now() // kesildi: siradaki hemen
+                    continue
+                }
+                if (now() >= limit) break
+                if (launched < plan.size) {
+                    val i = launched++
+                    retried.incrementAndGet()
+                    pool.execute { results.add(attempt(target, d, tls, i, plan[i], socks)) }
+                    nextAt = now() + hedgeMs(tls)
+                }
+            }
+        } catch (_: InterruptedException) {
+        } catch (_: java.util.concurrent.RejectedExecutionException) { // kapaniyor
+        }
+        // Butun denemeler uyari aldiysa uyari sunucunun gercek cevabidir, uygulamaya aynen iletilir
+        val chosen = winner ?: alertReply
+        val keep = chosen?.ex?.sock
+        synchronized(socks) {
+            for (s in socks) if (s !== keep) { closeQuietly(s); open.remove(s) }
+            socks.clear()
+            keep?.let(socks::add)
+        }
+        if (!running) { closeQuietly(keep); return null }
+        if (winner != null) {
+            val m = winner.method
+            val i = winner.index
+            if (i == 0) responseMs = (now() - start).let { if (responseMs == 0L) it else (responseMs * 7 + it) / 8 }
+            if (tls && host != null) {
+                if (m == Desync.PLAIN) { if (splitCut) plainWins.incrementAndGet() } else splitWins.incrementAndGet()
+            }
+            if (i > 0) {
+                hooks.log("${host ?: target.address.hostAddress}: ${m.name} ile açıldı (${i + 1}. deneme)")
+                // Dokunulmamis istek zaten varsayilan; engelli listesindeki site icin kalici sayilmaz
+                if (m != Desync.PLAIN || splitCut) remember(host, m)
+            }
+            return winner.ex
+        }
+        if (tls) rememberFailed(host, plan.take(launched))
+        hooks.log("${host ?: target.address.hostAddress}: açılamadı ($launched yöntem denendi)")
+        return alertReply?.ex
     }
+
+    private fun attempt(target: InetSocketAddress, d: ByteArray, tls: Boolean, i: Int, m: Method, socks: MutableList<Socket>): Outcome {
+        val s = openSocket(target) ?: return Outcome(i, m, null)
+        synchronized(socks) {
+            // Yaris bu arada bittiyse (liste bosaltildi) soket sahipsiz kalmasin
+            if (socks.isEmpty() || !running) { closeQuietly(s); open.remove(s); return Outcome(i, m, null) }
+            socks.add(s)
+        }
+        return try { send(s, d, tls, m); tryRead(s, tls, i, m) } catch (_: Exception) { Outcome(i, m, null) }
+    }
+
+    private fun tryRead(s: Socket, tls: Boolean, i: Int, m: Method): Outcome =
+        try { readFirst(s, tls, RACE_LIMIT.toInt(), i, m) } catch (_: Exception) { Outcome(i, m, null) }
 
     // ---- UDP (SOCKS5 UDP ASSOCIATE) ----
 
     /** Bir UDP iliskilendirmesi: hev'in gonderdigi paketler [relay]'e gelir, disari [ext] ile gider. */
-    private class Assoc(val relay: DatagramChannel) {
+    private class Assoc(val relay: DatagramChannel, val control: Socket) {
         @Volatile var client: SocketAddress? = null
         @Volatile var ext: DatagramChannel? = null
         @Volatile var last = System.currentTimeMillis()
@@ -483,35 +582,49 @@ class SocksServer(
     /**
      * hev her UDP akisi icin (her DNS sorgusu dahil) bir iliskilendirme acar. Tum UDP soketleri tek bir
      * is parcaciginda (selector) okunur; iliskilendirme basina sadece kontrol baglantisini bekleyen bir is
-     * parcacigi kalir, o da DNS'te cevaptan birkac saniye sonra kapanir.
-     * DNS (53) -> DnsForwarder, QUIC (443) -> dusurulur (uygulama TCP'ye doner, o da bolunerek gider),
-     * digerleri (oyun, sesli arama) korunmus bir sokete aynen aktarilir.
+     * parcacigi kalir. Bosta kalanlari [udpLoop] kapatir.
+     * DNS (53) -> DnsForwarder, engelli sitelerin QUIC'i (443) -> dusurulur (uygulama TCP'ye doner, o da bolunerek
+     * gider), digerleri (oyun, sesli arama, diger sitelerin QUIC'i) korunmus bir sokete aynen aktarilir.
      */
     private fun udpAssociate(c: Socket, cin: InputStream, cout: OutputStream) {
         val relay = DatagramChannel.open()
-        val a = Assoc(relay)
+        val a = Assoc(relay, c)
         try {
+            bigBuffers(relay)
             relay.socket().bind(InetSocketAddress(LOOPBACK, 0))
             relay.configureBlocking(false)
+            assocs.add(a)
             udpRegister(relay, a)
             reply(cout, 0, LOOPBACK, relay.socket().localPort)
             udpSessions.incrementAndGet()
-            c.soTimeout = 1000
-            while (running) {
-                try {
-                    if (cin.read() < 0) break // hev iliskilendirmeyi bitirdi
-                } catch (_: SocketTimeoutException) {
-                }
-                val idle = System.currentTimeMillis() - a.last
-                if (a.dnsPending.get() == 0 && ((a.onlyDns && idle > DNS_ASSOC_IDLE) || idle > UDP_IDLE)) break
-            }
+            while (cin.read() >= 0) { /* hev iliskilendirmeyi bitirince ya da udpLoop soketi kapatinca doner */ }
         } catch (_: Exception) {
         } finally {
+            assocs.remove(a)
             synchronized(a) {
                 a.closed = true
                 closeQuietly(relay)
                 closeQuietly(a.ext)
             }
+        }
+    }
+
+    private val assocs: MutableSet<Assoc> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    /**
+     * Varsayilan tampon ~90 paket alir: 25 Mbit/sn akista is parcacigi 30 ms gecikince paketler dusuyordu (olculen kayip
+     * %26). Cekirdek buyuk istegi kendi sinirina indirir, bellek sadece doldukca kullanilir.
+     */
+    private fun bigBuffers(ch: DatagramChannel) {
+        try { ch.socket().receiveBufferSize = UDP_BUFFER } catch (_: Exception) {}
+        try { ch.socket().sendBufferSize = UDP_BUFFER } catch (_: Exception) {}
+    }
+
+    private fun closeIdle() {
+        val t = System.currentTimeMillis()
+        for (a in assocs) {
+            val idle = t - a.last
+            if (a.dnsPending.get() == 0 && ((a.onlyDns && idle > DNS_ASSOC_IDLE) || idle > UDP_IDLE)) closeQuietly(a.control)
         }
     }
 
@@ -522,9 +635,11 @@ class SocksServer(
 
     private fun udpLoop() {
         val arr = ByteArray(65535 + 22)
+        var swept = now()
         while (running) {
             try {
-                udpSel.select(1000)
+                udpSel.select(if (assocs.isEmpty()) 30_000 else 2_000)
+                if (now() - swept >= 2_000) { swept = now(); closeIdle() }
                 while (true) {
                     val (ch, a) = udpQueue.poll() ?: break
                     try { ch.register(udpSel, SelectionKey.OP_READ, a) } catch (_: Exception) {}
@@ -549,15 +664,15 @@ class SocksServer(
     }
 
     private fun udpFromApp(a: Assoc, arr: ByteArray) {
-        while (true) {
+        repeat(UDP_BURST) { // yogun bir akis digerlerini bekletmesin; kalani sonraki turda
             val bb = ByteBuffer.wrap(arr)
             val src = a.relay.receive(bb) ?: return
             val len = bb.position()
-            if (len < 10 || arr[2].toInt() != 0) continue // parcali SOCKS UDP desteklenmez
+            if (len < 10 || arr[2].toInt() != 0) return@repeat // parcali SOCKS UDP desteklenmez
             a.client = src
             a.last = System.currentTimeMillis()
-            val addrLen = when (arr[3].toInt()) { 1 -> 4; 4 -> 16; else -> continue }
-            if (len < 4 + addrLen + 2) continue
+            val addrLen = when (arr[3].toInt()) { 1 -> 4; 4 -> 16; else -> return@repeat }
+            if (len < 4 + addrLen + 2) return@repeat
             val addr = InetAddress.getByAddress(arr.copyOfRange(4, 4 + addrLen))
             val port = Ip.u16(arr, 4 + addrLen)
             val dataOff = 4 + addrLen + 2
@@ -576,9 +691,9 @@ class SocksServer(
                         a.dnsPending.decrementAndGet()
                     }
                 }
-                continue
+                return@repeat
             }
-            if (port == 443 && blockQuic) continue
+            if (port == 443 && dns.isBlockedAddress(addr)) return@repeat
             a.onlyDns = false
             val ext = a.ext ?: synchronized(a) {
                 if (a.closed) return
@@ -586,6 +701,7 @@ class SocksServer(
                 try {
                     // Tunel disina alinamayan soketle gonderilmez (paket tunele geri girer); bu paket dusurulur
                     if (!hooks.protect(ch.socket())) throw IOException("protect")
+                    bigBuffers(ch)
                     ch.configureBlocking(false)
                     ch.register(udpSel, SelectionKey.OP_READ, a)
                     a.ext = ch
@@ -595,18 +711,18 @@ class SocksServer(
                     if (e.message == "protect" && udpProtectWarned.compareAndSet(false, true)) hooks.log("UDP soketi tünel dışına alınamadı: ${e.message}")
                     null
                 }
-            } ?: continue
+            } ?: return@repeat
             try { ext.send(ByteBuffer.wrap(arr, dataOff, len - dataOff), InetSocketAddress(addr, port)) } catch (_: IOException) {}
         }
     }
 
     private fun udpFromNet(a: Assoc, ch: DatagramChannel, arr: ByteArray) {
-        while (true) {
+        repeat(UDP_BURST) {
             // Cevap 22. bayttan itibaren okunur; onune SOCKS UDP basligi yazilir (kopyasiz)
             val bb = ByteBuffer.wrap(arr, 22, arr.size - 22)
             val src = ch.receive(bb) as? InetSocketAddress ?: return
             val n = bb.position() - 22
-            val to = a.client ?: continue
+            val to = a.client ?: return@repeat
             a.last = System.currentTimeMillis()
             val ip = src.address.address
             val h = 4 + ip.size + 2
@@ -632,19 +748,37 @@ class SocksServer(
 
     companion object {
         private const val HANDSHAKE_TIMEOUT = 10_000
-        private const val CONNECT_TIMEOUT = 8_000
+        /** Zayif sinyalde SYN 1, 3, 7 ve 15. saniyede yeniden gider; erken pes etmek calisacak baglantiyi dusurur. */
+        private const val CONNECT_TIMEOUT = 20_000
         private const val FIRST_WAIT = 2_000
         private const val HALF_CLOSE_TIMEOUT = 120_000L
         private const val UDP_IDLE = 180_000
+        private const val UDP_BUFFER = 4 * 1024 * 1024
+        private const val UDP_BURST = 64
         private const val DNS_ASSOC_IDLE = 3_000
         private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         /** Biri her zaman dokunulmamis istek ([Desync.PLAIN]). */
         private const val MAX_ATTEMPTS = 5
-        private const val TLS_TIMEOUT = 3_500
-        private const val HTTP_TIMEOUT = 8_000
-        private const val LAST_TIMEOUT = 12_000
+        /** Cevap bu kadar gecikirse siradaki yontem de yarisa girer (hattin hizina gore, bkz. [hedgeMs]). */
+        private const val HEDGE_START = 1_500L
+        private const val HEDGE_MIN = 700L
+        private const val HEDGE_MAX = 4_000L
+        private const val HTTP_HEDGE = 8_000L
+        /** Butun denemelerin toplam suresi. */
+        private const val RACE_LIMIT = 30_000L
+        /** Tekrarlanamayan istekte (POST) sunucunun cevabi icin. */
+        private const val LAST_TIMEOUT = 60_000
         private val HTTP_METHODS = setOf("GET ", "POST", "HEAD", "PUT ", "DELE", "OPTI", "PATC", "CONN")
         private val SAFE_HTTP = setOf("GET ", "HEAD", "OPTI")
+
+        /** Hat yokken baglanti beklenecek en uzun sure. */
+        private const val OUTAGE_MS = 8_000L
+
+        private fun now() = System.nanoTime() / 1_000_000
+
+        /** ENETUNREACH: telefonun su an disariya hic yolu yok (sunucuya ulasilamamasindan farkli). */
+        fun noRoute(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(4).any { it.message?.contains("Network is unreachable", ignoreCase = true) == true }
 
         fun looksHttp(d: ByteArray) = d.size >= 4 && String(d, 0, 4, Charsets.US_ASCII) in HTTP_METHODS
         private fun isSafeHttp(d: ByteArray) = d.size >= 4 && String(d, 0, 4, Charsets.US_ASCII) in SAFE_HTTP

@@ -14,8 +14,7 @@ namespace XRNet
 {
     internal sealed class MainForm : Form
     {
-        private const string GlyphShield = "", GlyphBolt = "", GlyphLog = "", GlyphPin = "",
-            GlyphMin = "", GlyphClose = "", GlyphGlobe = "", GlyphGear = "", GlyphCheck = "";
+        private const string GlyphPin = "\uE718", GlyphMin = "\uE921", GlyphClose = "\uE8BB";
 
         private readonly DpiEngine engine = new DpiEngine();
         private readonly SpeedTest speed = new SpeedTest();
@@ -38,40 +37,46 @@ namespace XRNet
             "Bu adreslere sadece 2-3 saniyelik bir HTTPS bağlantı testi (DNS + TLS el sıkışması) yapar;\n" +
             "sayfa indirmez. Hangi siteler sende açılmıyorsa onları yaz (virgülle, en fazla 6).";
 
-        private readonly ToolTip tip = new ToolTip { InitialDelay = 250, AutoPopDelay = 15000, ReshowDelay = 100 };
+        private readonly ToolTip tip = new DarkTip { InitialDelay = 250, AutoPopDelay = 15000, ReshowDelay = 100 };
         private NotifyIcon tray;
         private ToolStripMenuItem trayToggle;
-        private Image logo;
 
-        private Panel sidebar, titleBar, content;
+        private Panel titleBar, content;
         private readonly List<NavItem> navs = new List<NavItem>();
         private readonly List<Panel> pages = new List<Panel>();
-        private Label titleLbl;
+        private NavMarker marker;
+        private PageSlide slide;
+        private int page = -1;
         private GlyphButton pinBtn;
 
         // Erişim sayfası
-        private GoButton goBtn;
-        private Label statusLbl, subLbl;
-        private InfoCard ispCard, profileCard, sitesCard;
+        private readonly LinePing line;
+        private HatPanel hat;
+        private FlatButton goBtn;
+        private SwapText statusLbl, subLbl, profileLbl, ispLbl;
+        private RowList siteRows;
+        private Label siteHint;
+        private FlatButton saveTargets;
         private TextBox targetsBox;
         private Toggle autoToggle;
 
         // Hızlandırma sayfası
-        private Gauge gauge;
-        private StatCell pingCell, downCell, upCell;
-        private PillButton measureBtn, boostBtn, revertBtn;
+        private SpeedTrace trace;
+        private InfoRow pingRow, downRow, upRow;
+        private SpeedPhase lastPhase;
+        private FlatButton measureBtn, boostBtn, revertBtn;
         private TweakList tweakList;
         private Label tweakHeader, tweakSub;
         private bool tweaksBusy;
 
         // Gelişmiş sayfası
-        private PillButton[] modeBtns;
+        private FlatButton[] modeBtns;
         private ConnectMode advMode;
         private Label modeDesc, cmdPreview, advMsg, extrasNote;
         private DarkCombo profileCombo, dnsCombo;
         private TextBox customBox, dnsAddrBox, dnsPortBox, blackBox;
         private Toggle quicToggle, payloadToggle, blackToggle;
-        private PillButton flagBtn;
+        private FlatButton flagBtn;
         private ContextMenuStrip flagMenu;
         private bool advLoading;
 
@@ -92,14 +97,13 @@ namespace XRNet
             ForeColor = Theme.Text;
             Font = Theme.F(9f);
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Theme.S(860), Theme.S(520));
+            ClientSize = new Size(Theme.S(960), Theme.S(610));
             DoubleBuffered = true;
 
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.logo.ico"))
                 if (s != null) Icon = new Icon(s);
-            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.logo256.png"))
-                if (s != null) logo = Image.FromStream(new MemoryStream(ReadAll(s)));
 
+            line = new LinePing(() => Visible && page == 0 && WindowState != FormWindowState.Minimized);
             BuildChrome();
             BuildAccessPage();
             BuildBoostPage();
@@ -112,15 +116,15 @@ namespace XRNet
 
             engine.Changed += () => Ui(UpdateDpiUi);
             speed.Changed += () => Ui(UpdateSpeedUi);
-            Log.Added += line => Ui(() => AppendLog(line));
+            Log.Added += text => Ui(() => AppendLog(text));
 
             pinned = !previewMode && Settings.Store.GetBool("pinned", false);
             ApplyPinnedUi();
             UpdateDpiUi();
             UpdateSpeedUi();
+            line.Sampled += lost => hat.Send(lost);
+            if (!previewMode) line.Start();
         }
-
-        private static byte[] ReadAll(Stream s) { var ms = new MemoryStream(); s.CopyTo(ms); return ms.ToArray(); }
 
         private void Ui(Action a)
         {
@@ -160,52 +164,36 @@ namespace XRNet
 
         private void BuildChrome()
         {
-            sidebar = new Panel { BackColor = Theme.Side, Location = new Point(1, 1), Size = new Size(Theme.S(84), ClientSize.Height - 2) };
-            sidebar.Paint += (s, e) =>
+            titleBar = new Panel { BackColor = Theme.Bg, Location = new Point(1, 1), Size = new Size(ClientSize.Width - 2, Theme.S(50)) };
+            titleBar.MouseDown += DragWindow;
+            titleBar.Paint += (s, e) =>
             {
                 Theme.Hq(e.Graphics);
-                if (logo != null)
-                {
-                    int ls = Theme.S(42);
-                    e.Graphics.DrawImage(logo, new Rectangle((sidebar.Width - ls) / 2, Theme.S(16), ls, ls));
-                }
-                Theme.Draw(e.Graphics, "v1.1", Theme.F(7f), Theme.Line, new RectangleF(0, sidebar.Height - Theme.S(26), sidebar.Width, Theme.S(18)));
+                Theme.Draw(e.Graphics, "XR Net", Theme.F(13f, true), Theme.Text, new RectangleF(Theme.S(25), 0, Theme.S(100), titleBar.Height), StringAlignment.Near);
             };
-            sidebar.MouseDown += DragWindow;
-            Controls.Add(sidebar);
+            Controls.Add(titleBar);
 
-            string[][] items = { new[] { GlyphShield, "Erişim" }, new[] { GlyphBolt, "Hızlandır" }, new[] { GlyphGear, "Gelişmiş" }, new[] { GlyphLog, "Günlük" } };
+            string[] items = { "Bağlantı", "Hız", "Ayarlar", "Günlük" };
+            int nx = Theme.S(122);
             for (int i = 0; i < items.Length; i++)
             {
                 int idx = i;
-                var n = new NavItem(items[i][0], items[i][1])
-                {
-                    Location = new Point(0, Theme.S(84) + i * Theme.S(74)),
-                    Size = new Size(sidebar.Width, Theme.S(70))
-                };
+                var n = new NavItem(items[i]) { TabIndex = i };
+                n.SetBounds(nx, Theme.S(6), n.TextWidth + Theme.S(30), Theme.S(38));
+                nx = n.Right;
                 n.Click += (s, e) => SelectPage(idx);
                 navs.Add(n);
-                sidebar.Controls.Add(n);
+                titleBar.Controls.Add(n);
             }
+            marker = new NavMarker { Bounds = new Rectangle(0, navs[0].Bottom, 1, Theme.S(2)) };
+            titleBar.Controls.Add(marker);
+            marker.BringToFront();
 
-            int left = sidebar.Right;
-            titleBar = new Panel { BackColor = Theme.Bg, Location = new Point(left, 1), Size = new Size(ClientSize.Width - left - 1, Theme.S(46)) };
-            titleBar.MouseDown += DragWindow;
-            Controls.Add(titleBar);
-
-            titleLbl = new Label
-            {
-                Text = "XR Net", Font = Theme.F(11f, true), ForeColor = Theme.Text, AutoSize = false,
-                Location = new Point(Theme.S(20), 0), Size = new Size(Theme.S(380), titleBar.Height), TextAlign = ContentAlignment.MiddleLeft
-            };
-            titleLbl.MouseDown += DragWindow;
-            titleBar.Controls.Add(titleLbl);
-
-            var close = new GlyphButton(GlyphClose, null) { Danger = true, BackColor = Theme.Bg, Size = new Size(Theme.S(46), titleBar.Height) };
+            var close = new GlyphButton(GlyphClose, null) { AccessibleName = "Tepsiye gizle", TabStop = false, Danger = true, BackColor = Theme.Bg, Size = new Size(Theme.S(46), titleBar.Height) };
             close.Location = new Point(titleBar.Width - close.Width, 0);
             close.Click += (s, e) => Close();
             tip.SetToolTip(close, "Tepsiye gizle (arka planda çalışmaya devam eder).\nTamamen kapatmak için tepsideki simgeye sağ tık > Çıkış.");
-            var min = new GlyphButton(GlyphMin, null) { BackColor = Theme.Bg, Size = new Size(Theme.S(46), titleBar.Height) };
+            var min = new GlyphButton(GlyphMin, null) { AccessibleName = "Tepsiye küçült", TabStop = false, BackColor = Theme.Bg, Size = new Size(Theme.S(46), titleBar.Height) };
             min.Location = new Point(close.Left - min.Width, 0);
             min.Click += (s, e) => HideToTray();
             tip.SetToolTip(min, "Tepsiye küçült");
@@ -214,8 +202,10 @@ namespace XRNet
             pinBtn.Click += (s, e) => TogglePin();
             titleBar.Controls.Add(close); titleBar.Controls.Add(min); titleBar.Controls.Add(pinBtn);
 
-            content = new Panel { BackColor = Theme.Bg, Location = new Point(left, titleBar.Bottom), Size = new Size(titleBar.Width, ClientSize.Height - titleBar.Bottom - 1) };
+            content = new Panel { BackColor = Theme.Bg, Location = new Point(1, titleBar.Bottom), Size = new Size(titleBar.Width, ClientSize.Height - titleBar.Bottom - 1) };
             Controls.Add(content);
+            slide = new PageSlide();
+            content.Controls.Add(slide);
         }
 
         private Panel NewPage()
@@ -228,13 +218,18 @@ namespace XRNet
 
         private void SelectPage(int idx)
         {
+            if (idx == page) return;
+            int from = page;
+            page = idx;
+            // Önce yeni sayfa görünür olur, sonra eskiler gizlenir: arada boş zemin görünmesin
+            pages[idx].Visible = true;
+            if (from >= 0 && Visible && !previewMode) slide.Play(pages[idx], idx > from ? 1 : -1);
             for (int i = 0; i < pages.Count; i++)
             {
-                pages[i].Visible = i == idx;
+                if (i != idx) pages[i].Visible = false;
                 navs[i].Selected = i == idx;
             }
-            string[] titles = { "Erişim", "Ağ hızlandırma", "Gelişmiş GoodbyeDPI ayarları", "Günlük" };
-            titleLbl.Text = "XR Net  ·  " + titles[idx];
+            marker.MoveTo(navs[idx].Left + (navs[idx].Width - navs[idx].TextWidth) / 2, navs[idx].TextWidth, from < 0 || previewMode);
             if (idx == 1 && !tweaksBusy && TweakManager.All.All(t => t.Status == TweakStatus.Unknown)) RefreshTweaks();
         }
 
@@ -250,53 +245,80 @@ namespace XRNet
             var p = NewPage();
             int W = content.Width;
 
-            goBtn = new GoButton { Size = new Size(Theme.S(236), Theme.S(236)) };
-            goBtn.Location = new Point((W - goBtn.Width) / 2, Theme.S(2));
+            int x0 = Theme.S(28);
+
+            goBtn = new FlatButton("Aç", true) { Bounds = new Rectangle(W - x0 - Theme.S(176), Theme.S(22), Theme.S(176), Theme.S(54)), TextSize = 13f };
             goBtn.Click += (s, e) => OnGoClicked();
-            p.Controls.Add(goBtn);
+            statusLbl = new SwapText(Theme.F(31f, true), Theme.Text, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(8), Theme.S(8), goBtn.Left - x0, Theme.S(58)) };
+            subLbl = new SwapText(Theme.F(10.75f), Theme.Muted, StringAlignment.Near) { Bounds = new Rectangle(x0 - Theme.S(2), statusLbl.Bottom, goBtn.Left - x0, Theme.S(22)) };
+            p.Controls.Add(statusLbl); p.Controls.Add(subLbl); p.Controls.Add(goBtn);
 
-            statusLbl = NewLabel("Kapalı", Theme.F(15f, true), Theme.Text, ContentAlignment.MiddleCenter);
-            statusLbl.SetBounds(0, goBtn.Bottom, W, Theme.S(32));
-            subLbl = NewLabel("", Theme.F(9f), Theme.Muted, ContentAlignment.MiddleCenter);
-            subLbl.SetBounds(Theme.S(20), statusLbl.Bottom, W - Theme.S(40), Theme.S(22));
-            p.Controls.Add(statusLbl); p.Controls.Add(subLbl);
+            hat = new HatPanel { Bounds = new Rectangle(0, Theme.S(90), W, Theme.S(164)) };
+            hat.Click += (s, e) => OnGoClicked();
+            p.Controls.Add(hat);
 
-            int gap = Theme.S(12), x0 = Theme.S(24);
-            int cw = (W - x0 * 2 - gap * 2) / 3, cy = subLbl.Bottom + Theme.S(12), ch = Theme.S(66);
-            ispCard = new InfoCard(GlyphGlobe, "Sağlayıcı") { Bounds = new Rectangle(x0, cy, cw, ch) };
-            profileCard = new InfoCard(GlyphGear, "Profil") { Bounds = new Rectangle(x0 + cw + gap, cy, cw, ch) };
-            sitesCard = new InfoCard(GlyphCheck, "Test siteleri") { Bounds = new Rectangle(x0 + (cw + gap) * 2, cy, cw, ch) };
-            tip.SetToolTip(sitesCard, "Bu siteler HTTPS ile gerçekten açılabiliyor mu diye test edilir.");
-            p.Controls.Add(ispCard); p.Controls.Add(profileCard); p.Controls.Add(sitesCard);
+            // Hattın iki ucu: solda bilgisayar ve kullanılan profil, sağda sağlayıcı
+            int ey = hat.Bottom, half = W / 2 - x0;
+            var pc = new SwapText(Theme.F(10f, true), Theme.Text, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(2), ey, half, Theme.S(20)) };
+            pc.Set("Bu bilgisayar", Theme.Text);
+            profileLbl = new SwapText(Theme.F(9.5f), Theme.Muted, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(2), pc.Bottom, half, Theme.S(20)) };
+            ispLbl = new SwapText(Theme.F(10f, true), Theme.Text, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W / 2, ey, half + Theme.S(2), Theme.S(20)) };
+            var net = new SwapText(Theme.F(9.5f), Theme.Muted, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W / 2, ispLbl.Bottom, half + Theme.S(2), Theme.S(20)) };
+            net.Set("internet", Theme.Muted);
+            p.Controls.Add(pc); p.Controls.Add(profileLbl); p.Controls.Add(ispLbl); p.Controls.Add(net);
 
-            int ry = cy + ch + Theme.S(16);
-            var lbl = NewLabel("Açılmayan siteler", Theme.F(8.75f, true), Theme.Muted, ContentAlignment.MiddleLeft);
-            lbl.SetBounds(x0, ry, Theme.S(130), Theme.S(32));
-            p.Controls.Add(lbl);
+            int y = net.Bottom + Theme.S(26), colW = Theme.S(440), rx = x0 + colW + Theme.S(52), rw = W - rx - x0;
+            var lineLbl = NewLabel("Hat, son bir dakika", Theme.F(10f, true), Theme.Text, ContentAlignment.MiddleLeft);
+            lineLbl.SetBounds(x0 - Theme.S(3), y, colW, Theme.S(22));
+            p.Controls.Add(lineLbl);
+            var strip = new LineStrip(line) { Bounds = new Rectangle(x0, y + Theme.S(30), colW, Theme.S(124)) };
+            tip.SetToolTip(strip, "Saniyede bir gerçek ping. Her çubuk bir paket, kırmızı çizgi kaybolan paket.");
+            p.Controls.Add(strip);
 
-            var boxHost = new Panel { BackColor = Theme.Card, Bounds = new Rectangle(lbl.Right, ry, Theme.S(380), Theme.S(32)), Padding = new Padding(Theme.S(12), Theme.S(8), Theme.S(10), 0) };
-            boxHost.Paint += (s, e) => { using (var pen = new Pen(Theme.Line)) e.Graphics.DrawRectangle(pen, 0, 0, boxHost.Width - 1, boxHost.Height - 1); };
-            targetsBox = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.F(9.5f), Dock = DockStyle.Fill };
-            targetsBox.Text = previewMode ? DpiEngine.DefaultTargets : Settings.Store.Get("targets", DpiEngine.DefaultTargets);
-            boxHost.Controls.Add(targetsBox);
-            p.Controls.Add(boxHost);
-            tip.SetToolTip(targetsBox, TargetsTip);
-            tip.SetToolTip(lbl, TargetsTip);
-
-            var save = new PillButton("Kaydet", false) { Bounds = new Rectangle(boxHost.Right + Theme.S(10), ry, Theme.S(96), Theme.S(32)) };
-            save.Click += (s, e) => SaveTargets();
-            p.Controls.Add(save);
-
-            autoToggle = new Toggle("Bilgisayar açılınca erişimi otomatik aç") { Bounds = new Rectangle(x0, ry + Theme.S(44), Theme.S(330), Theme.S(26)) };
+            autoToggle = new Toggle("Bilgisayar açılınca kendiliğinden bağlan") { Bounds = new Rectangle(x0, content.Height - Theme.S(52), colW, Theme.S(30)) };
             autoToggle.Checked = previewMode || Settings.Store.GetBool("autoConnect", true);
             autoToggle.CheckedChanged += (s, e) => Settings.Store.SetBool("autoConnect", autoToggle.Checked);
             tip.SetToolTip(autoToggle, "Başlangıca sabitliyken, Windows açılışında son çalışan profil test edilip erişim otomatik açılır.");
             p.Controls.Add(autoToggle);
 
-            var hint = NewLabel("Uygulama açmaz, sadece 2-3 sn'lik bağlantı testi yapar.", Theme.F(8f), Theme.Muted, ContentAlignment.MiddleRight);
-            tip.SetToolTip(hint, TargetsTip);
-            hint.SetBounds(autoToggle.Right, ry + Theme.S(44), W - autoToggle.Right - x0, Theme.S(26));
-            p.Controls.Add(hint);
+            var lbl = NewLabel("Sende açılmayan siteler", Theme.F(10f, true), Theme.Text, ContentAlignment.MiddleLeft);
+            lbl.SetBounds(rx - Theme.S(3), y, rw, Theme.S(22));
+            tip.SetToolTip(lbl, TargetsTip);
+            p.Controls.Add(lbl);
+            siteRows = new RowList(Theme.S(25)) { Bounds = new Rectangle(rx, lbl.Bottom + Theme.S(4), rw, 0) };
+            p.Controls.Add(siteRows);
+
+            targetsBox = DarkInput(p, new Rectangle(rx, 0, rw - Theme.S(96), Theme.S(36)), false);
+            targetsBox.AccessibleName = "Sende açılmayan siteler";
+            targetsBox.Text = previewMode ? DpiEngine.DefaultTargets : Settings.Store.Get("targets", DpiEngine.DefaultTargets);
+            targetsBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveTargets(); } };
+            tip.SetToolTip(targetsBox, TargetsTip);
+            saveTargets = new FlatButton("Kaydet", false) { Bounds = new Rectangle(W - x0 - Theme.S(86), 0, Theme.S(86), Theme.S(36)) };
+            saveTargets.Click += (s, e) => SaveTargets();
+            p.Controls.Add(saveTargets);
+            siteHint = NewLabel("Bağlantı bu sitelerle denenir. Virgülle ayır, en fazla 6.", Theme.F(9f), Theme.Muted, ContentAlignment.MiddleLeft);
+            siteHint.SetBounds(rx - Theme.S(3), 0, rw, Theme.S(20));
+            tip.SetToolTip(siteHint, TargetsTip);
+            p.Controls.Add(siteHint);
+            ShowSites();
+        }
+
+        /// <summary>Test siteleri ve son durumları; altındaki kutu satır sayısına göre yer değiştirir.</summary>
+        private void ShowSites()
+        {
+            var probe = engine.LastProbe;
+            var hosts = DpiEngine.ParseHosts(previewMode ? DpiEngine.DefaultTargets : Settings.Store.Get("targets", DpiEngine.DefaultTargets));
+            var rows = siteRows.SetLabels(hosts);
+            bool trying = engine.State == DpiState.On || engine.State == DpiState.Working;
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                var r = probe.FirstOrDefault(x => x.Host == hosts[i]);
+                rows[i].Set(r == null ? (trying ? "deneniyor" : "denenmedi") : r.Ok ? "açılıyor" : r.Detail, r != null && !r.Ok ? Theme.Red : Theme.Muted);
+            }
+            int y = siteRows.Bottom + Theme.S(8);
+            targetsBox.Parent.Top = saveTargets.Top = y;
+            siteHint.Top = saveTargets.Bottom + Theme.S(4);
+            siteHint.Visible = siteHint.Bottom <= content.Height;
         }
 
         private void SaveTargets()
@@ -310,7 +332,8 @@ namespace XRNet
             targetsBox.Text = string.Join(", ", hosts);
             Settings.Store.Set("targets", targetsBox.Text);
             Log.Info("Test siteleri: {0}", targetsBox.Text);
-            subLbl.Text = "Site listesi kaydedildi. Yeni ayar için erişimi kapatıp tekrar aç.";
+            ShowSites();
+            subLbl.Set(engine.State == DpiState.On ? "Site listesi kaydedildi. Kapatıp açınca geçerli olur." : "Site listesi kaydedildi.", Theme.Muted);
         }
 
         private void OnGoClicked()
@@ -345,34 +368,32 @@ namespace XRNet
             }
         }
 
+        private void ShowMode(GoMode m, string action)
+        {
+            hat.Mode = m;
+            goBtn.Text = action;
+            goBtn.Primary = m == GoMode.Idle || m == GoMode.Error;
+        }
+
         private void UpdateDpiUi()
         {
             switch (engine.State)
             {
-                case DpiState.Working: goBtn.Mode = GoMode.Busy; goBtn.MainText = "DUR"; goBtn.SubText = "taranıyor"; break;
-                case DpiState.On: goBtn.Mode = GoMode.On; goBtn.MainText = "KAPAT"; goBtn.SubText = "● aktif"; break;
-                case DpiState.Error: goBtn.Mode = GoMode.Error; goBtn.MainText = "AÇ"; goBtn.SubText = "tekrar dene"; break;
-                default: goBtn.Mode = GoMode.Idle; goBtn.MainText = "AÇ"; goBtn.SubText = "otomatik"; break;
+                case DpiState.Working: ShowMode(GoMode.Busy, "Vazgeç"); break;
+                case DpiState.On: ShowMode(GoMode.On, "Kapat"); break;
+                case DpiState.Error: ShowMode(GoMode.Error, "Tekrar dene"); break;
+                default: ShowMode(GoMode.Idle, "Aç"); break;
             }
-            goBtn.Invalidate();
-            statusLbl.Text = engine.StatusText;
-            bool healing = engine.State == DpiState.On && (engine.StatusText == "İnternet kesildi" || engine.StatusText == "Bağlantı toparlanıyor");
-            statusLbl.ForeColor = healing ? Theme.Amber : engine.State == DpiState.On ? Theme.Green : engine.State == DpiState.Error ? Theme.Red : Theme.Text;
-            subLbl.Text = engine.SubText;
+            hat.Cut = engine.State == DpiState.On && engine.StatusText == "İnternet kesildi";
+            statusLbl.Set(engine.StatusText, hat.Cut || engine.State == DpiState.Error ? Theme.Red : Theme.Text);
+            subLbl.Set(string.IsNullOrEmpty(engine.SubText) ? "Engelli siteler açılmaz" : engine.SubText, Theme.Muted);
 
             var isp = engine.Isp;
-            ispCard.Set(isp.Asn == "unknown" ? "Henüz tespit edilmedi" : isp.Name, Theme.Text);
+            ispLbl.Set(isp.Asn == "unknown" ? "Sağlayıcı" : isp.Name, Theme.Text);
             var prof = engine.ActiveProfile;
-            profileCard.Set(prof != null ? prof.Name : (engine.State == DpiState.Working ? "Aranıyor…" : "—"), prof != null ? Theme.Cyan : Theme.Muted);
-            tip.SetToolTip(profileCard, engine.ActiveArgs != null ? "goodbyedpi.exe " + engine.ActiveArgs : "Henüz çalışan profil yok");
-            var probe = engine.LastProbe;
-            if (probe.Count == 0) sitesCard.Set("Test edilmedi", Theme.Muted);
-            else
-            {
-                int ok = probe.Count(r => r.Ok);
-                sitesCard.Set(string.Format("{0}/{1} açılıyor", ok, probe.Count), ok == probe.Count ? Theme.Green : ok == 0 ? Theme.Red : Theme.Amber);
-                tip.SetToolTip(sitesCard, string.Join("\n", probe.Select(r => (r.Ok ? "✓ " : "✗ ") + r.Host + (r.Ok ? "" : "  (" + r.Detail + ")"))));
-            }
+            profileLbl.Set(prof != null ? prof.Name : engine.State == DpiState.Working ? "yöntem aranıyor" : "hazır", Theme.Muted);
+            tip.SetToolTip(profileLbl, engine.ActiveArgs != null ? "goodbyedpi.exe " + engine.ActiveArgs : "Henüz çalışan profil yok");
+            ShowSites();
 
             if (tray != null)
             {
@@ -399,47 +420,43 @@ namespace XRNet
         private void BuildBoostPage()
         {
             var p = NewPage();
-            int colW = Theme.S(320), x0 = Theme.S(16);
+            int colW, x0;
 
-            gauge = new Gauge { Bounds = new Rectangle(x0, Theme.S(4), colW, Theme.S(262)) };
-            p.Controls.Add(gauge);
+            x0 = Theme.S(28); colW = Theme.S(330);
+            trace = new SpeedTrace { Bounds = new Rectangle(x0, Theme.S(10), colW, Theme.S(270)) };
+            p.Controls.Add(trace);
 
-            int cellW = colW / 3, cy = gauge.Bottom + Theme.S(2);
-            pingCell = new StatCell("PING", "ms", Theme.Amber) { Bounds = new Rectangle(x0, cy, cellW, Theme.S(60)) };
-            downCell = new StatCell("İNDİRME", "Mbps", Theme.Cyan) { Bounds = new Rectangle(x0 + cellW, cy, cellW, Theme.S(60)) };
-            upCell = new StatCell("YÜKLEME", "Mbps", Color.FromArgb(232, 121, 249)) { Bounds = new Rectangle(x0 + cellW * 2, cy, cellW, Theme.S(60)) };
-            p.Controls.Add(pingCell); p.Controls.Add(downCell); p.Controls.Add(upCell);
+            var list = new RowList(Theme.S(32)) { Bounds = new Rectangle(x0, trace.Bottom + Theme.S(14), colW, 0) };
+            var rows = list.SetLabels(new[] { "Gecikme", "İndirme", "Yükleme" });
+            pingRow = rows[0]; downRow = rows[1]; upRow = rows[2];
+            p.Controls.Add(list);
 
-            measureBtn = new PillButton("HIZ ÖLÇ", true) { Size = new Size(Theme.S(190), Theme.S(40)) };
-            measureBtn.Location = new Point(x0 + (colW - measureBtn.Width) / 2, pingCell.Bottom + Theme.S(12));
+            measureBtn = new FlatButton("Hızı ölç", true) { Bounds = new Rectangle(x0, list.Bottom + Theme.S(16), colW, Theme.S(48)), TextSize = 11.5f };
             measureBtn.Click += (s, e) => { if (!previewMode) speed.Start(); };
             p.Controls.Add(measureBtn);
-            var srv = NewLabel("Sunucu: Cloudflare (en yakın)", Theme.F(7.5f), Theme.Line, ContentAlignment.MiddleCenter);
-            srv.SetBounds(x0, measureBtn.Bottom + Theme.S(4), colW, Theme.S(18));
+            var srv = NewLabel("Sunucu: Cloudflare", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
+            srv.SetBounds(x0 - Theme.S(3), measureBtn.Bottom + Theme.S(6), colW, Theme.S(20));
             p.Controls.Add(srv);
 
-            // Ayırıcı çizgi
-            int rx = x0 + colW + Theme.S(18);
-            var sep = new Panel { BackColor = Theme.Card, Bounds = new Rectangle(rx - Theme.S(10), Theme.S(14), 1, content.Height - Theme.S(28)) };
-            p.Controls.Add(sep);
+            int rx = x0 + colW + Theme.S(52);
 
-            int rw = content.Width - rx - Theme.S(20);
-            tweakHeader = NewLabel("Ağ ayarları kontrol ediliyor…", Theme.F(10.5f, true), Theme.Text, ContentAlignment.MiddleLeft);
+            int rw = content.Width - rx - Theme.S(24);
+            tweakHeader = NewLabel("Ağ ayarları kontrol ediliyor…", Theme.F(12f, true), Theme.Text, ContentAlignment.MiddleLeft);
             tweakHeader.SetBounds(rx, Theme.S(6), rw, Theme.S(24));
-            tweakSub = NewLabel("Ayarın üstüne gel: ne işe yaradığını gösterir.", Theme.F(8f), Theme.Muted, ContentAlignment.MiddleLeft);
+            tweakSub = NewLabel("Ayarın üstüne gel: ne işe yaradığını gösterir.", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
             tweakSub.SetBounds(rx, tweakHeader.Bottom, rw, Theme.S(18));
             p.Controls.Add(tweakHeader); p.Controls.Add(tweakSub);
 
             // 35 ayar ekrana sığmaz: liste düğmelerin üstüne kadar uzanır ve kayar.
-            int by = content.Height - Theme.S(52);
+            int by = content.Height - Theme.S(60);
             int listTop = tweakSub.Bottom + Theme.S(6);
             tweakList = new TweakList(tip) { Bounds = new Rectangle(rx, listTop, rw, by - Theme.S(8) - listTop) };
             tweakList.SetItems(TweakManager.All);
             p.Controls.Add(tweakList);
 
-            boostBtn = new PillButton("HIZLANDIR", true) { Bounds = new Rectangle(rx, by, Theme.S(200), Theme.S(38)) };
+            boostBtn = new FlatButton("Hızlandır", true) { Bounds = new Rectangle(rx, by, Theme.S(200), Theme.S(38)) };
             boostBtn.Click += (s, e) => ApplyTweaks();
-            revertBtn = new PillButton("Geri al", false) { Bounds = new Rectangle(boostBtn.Right + Theme.S(10), by, Theme.S(110), Theme.S(38)) };
+            revertBtn = new FlatButton("Geri al", false) { Bounds = new Rectangle(boostBtn.Right + Theme.S(10), by, Theme.S(110), Theme.S(38)) };
             revertBtn.Click += (s, e) => RevertTweaks();
             tip.SetToolTip(boostBtn, "Sadece eksik ayarları uygular. Her ayarın önceki hali yedeklenir.");
             tip.SetToolTip(revertBtn, "XR Net'in değiştirdiği ayarları ilk hallerine döndürür.");
@@ -488,10 +505,9 @@ namespace XRNet
         {
             int ok = TweakManager.Usable.Count(t => t.Status == TweakStatus.Applied);
             int total = TweakManager.Usable.Count();
-            tweakHeader.Text = ok == total ? string.Format("Ağın tam ayarlı  ·  {0}/{1}", ok, total)
-                                           : string.Format("{0} ayar eksik  ·  {1}/{2} hazır", total - ok, ok, total);
-            tweakHeader.ForeColor = ok == total ? Theme.Green : Theme.Text;
-            boostBtn.Text = ok == total ? "HEPSİ HAZIR" : string.Format("HIZLANDIR ({0})", total - ok);
+            tweakHeader.Text = ok == total ? string.Format("Ağın tam ayarlı, {0}/{1}", ok, total)
+                                           : string.Format("{0} ayar eksik, {1}/{2} hazır", total - ok, ok, total);
+            boostBtn.Text = ok == total ? "Hepsi hazır" : string.Format("{0} ayarı uygula", total - ok);
             boostBtn.Enabled = ok != total;
             revertBtn.Enabled = TweakManager.HasBackup();
             boostBtn.Invalidate(); revertBtn.Invalidate();
@@ -502,21 +518,21 @@ namespace XRNet
         {
             switch (speed.Phase)
             {
-                case SpeedPhase.Ping: gauge.Caption = "PING ÖLÇÜLÜYOR"; gauge.UploadColors = false; gauge.Value = 0; break;
-                case SpeedPhase.Download: gauge.Caption = "İNDİRME"; gauge.UploadColors = false; gauge.Value = speed.LiveMbps; break;
-                case SpeedPhase.Upload: gauge.Caption = "YÜKLEME"; gauge.UploadColors = true; gauge.Value = speed.LiveMbps; break;
-                case SpeedPhase.Done: gauge.Caption = "İNDİRME SONUCU"; gauge.UploadColors = false; gauge.Value = speed.DownMbps; break;
-                case SpeedPhase.Failed: gauge.Caption = "ÖLÇÜLEMEDİ"; gauge.Value = 0; break;
-                default: gauge.Caption = "HAZIR"; gauge.Value = 0; break;
+                case SpeedPhase.Ping: if (lastPhase != SpeedPhase.Ping) trace.Clear(); trace.Caption = "Gecikme ölçülüyor"; break;
+                case SpeedPhase.Download: trace.Caption = "Mbps indirme"; if (speed.LiveMbps > 0) trace.Add(speed.LiveMbps, false); break;
+                case SpeedPhase.Upload: trace.Caption = "Mbps yükleme"; if (speed.LiveMbps > 0) trace.Add(speed.LiveMbps, true); break;
+                case SpeedPhase.Done: trace.Caption = "Mbps indirme"; trace.Show(speed.DownMbps); break;
+                case SpeedPhase.Failed: trace.Caption = "Ölçülemedi. " + speed.Error; trace.Show(0); break;
             }
-            if (speed.PingMs > 0) pingCell.Set(speed.PingMs.ToString("0"), "ms · jitter " + speed.JitterMs.ToString("0"));
-            if (speed.DownMbps > 0) downCell.Set(Fmt(speed.DownMbps), null);
-            else if (speed.Phase == SpeedPhase.Download) downCell.Set(Fmt(speed.LiveMbps), null);
-            if (speed.UpMbps > 0) upCell.Set(Fmt(speed.UpMbps), null);
-            else if (speed.Phase == SpeedPhase.Upload) upCell.Set(Fmt(speed.LiveMbps), null);
+            lastPhase = speed.Phase;
+            if (speed.PingMs > 0) pingRow.Set(string.Format("{0:0} ms, dalgalanma {1:0}", speed.PingMs, speed.JitterMs), Theme.Muted);
+            if (speed.DownMbps > 0) downRow.Set(Fmt(speed.DownMbps) + " Mbps", Theme.Muted);
+            else if (speed.Phase == SpeedPhase.Download) downRow.SetLive(Fmt(speed.LiveMbps) + " Mbps");
+            if (speed.UpMbps > 0) upRow.Set(Fmt(speed.UpMbps) + " Mbps", Theme.Muted);
+            else if (speed.Phase == SpeedPhase.Upload) upRow.SetLive(Fmt(speed.LiveMbps) + " Mbps");
             measureBtn.Enabled = !speed.Running;
-            measureBtn.Text = speed.Running ? "ÖLÇÜLÜYOR…" : (speed.Phase == SpeedPhase.Idle ? "HIZ ÖLÇ" : "TEKRAR ÖLÇ");
-            if (speed.Phase == SpeedPhase.Failed) tip.SetToolTip(gauge, speed.Error);
+            measureBtn.Text = speed.Running ? "Ölçülüyor" : (speed.Phase == SpeedPhase.Idle ? "Hızı ölç" : "Yeniden ölç");
+            if (speed.Phase == SpeedPhase.Failed) tip.SetToolTip(trace, speed.Error);
             measureBtn.Invalidate();
         }
 
@@ -531,11 +547,11 @@ namespace XRNet
             "Seçtiğin profil test beklemeden doğrudan açılır. Sağdaki ek ayarlar komuta eklenir.",
             "goodbyedpi.exe'ye yazdığın parametreler aynen verilir. Tüm seçenekler \"+ Parametre ekle\" menüsünde."
         };
-        private static readonly string[] DnsNames = { "Profile göre (önerilen)", "Hep Yandex DNS (77.88.8.8:1253)", "Özel DNS sunucusu", "Kapalı (sağlayıcının DNS'i)" };
+        private static readonly string[] DnsNames = { "Otomatik seç (önerilen)", "Hep Yandex (Roblox resimleri açılmayabilir)", "Özel DNS sunucusu", "Kapalı (sağlayıcının DNS'i)" };
 
         private void SectionLabel(Panel p, string text, int x, int y, int w)
         {
-            var l = NewLabel(text, Theme.F(7.75f, true), Theme.Muted, ContentAlignment.MiddleLeft);
+            var l = NewLabel(text, Theme.F(9.75f, true), Theme.Text, ContentAlignment.MiddleLeft);
             l.SetBounds(x, y, w, Theme.S(20));
             p.Controls.Add(l);
         }
@@ -545,38 +561,55 @@ namespace XRNet
             var host = new Panel
             {
                 BackColor = Theme.Card, Bounds = r,
-                Padding = multiline ? new Padding(Theme.S(10), Theme.S(7), Theme.S(4), Theme.S(4)) : new Padding(Theme.S(8), Theme.S(6), Theme.S(6), 0)
+                Padding = multiline ? new Padding(Theme.S(10), Theme.S(7), Theme.S(4), Theme.S(4)) : new Padding(Theme.S(11), Math.Max(Theme.S(5), (r.Height - Theme.S(18)) / 2), Theme.S(8), 0)
             };
-            host.Paint += (s, e) => { using (var pen = new Pen(Theme.Line)) e.Graphics.DrawRectangle(pen, 0, 0, host.Width - 1, host.Height - 1); };
+            host.Paint += (s, e) => PaintField(e.Graphics, host);
             var tb = new TextBox
             {
                 BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Dock = DockStyle.Fill,
                 Font = multiline ? new Font("Consolas", 9f) : Theme.F(9.25f),
                 Multiline = multiline, ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None, WordWrap = true
             };
+            Theme.DarkScroll(tb);
+            tb.GotFocus += (s, e) => host.Invalidate();
+            tb.LostFocus += (s, e) => host.Invalidate();
             host.Controls.Add(tb);
             p.Controls.Add(host);
             return tb;
         }
 
+        /// <summary>Yazı kutusunun zemini: köşeler yumuşak, yazarken çerçeve belirginleşir.</summary>
+        private static void PaintField(Graphics g, Control host)
+        {
+            g.Clear(Theme.Bg);
+            Theme.Hq(g);
+            using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, host.Width - 2, host.Height - 2), Theme.S(10)))
+            using (var b = new SolidBrush(Theme.Card))
+            using (var pen = new Pen(host.ContainsFocus ? Theme.Amp : Theme.Line))
+            {
+                g.FillPath(b, path);
+                g.DrawPath(pen, path);
+            }
+        }
+
         private void BuildAdvancedPage()
         {
             var p = NewPage();
-            int x0 = Theme.S(24), colW = Theme.S(350);
-            int rx = x0 + colW + Theme.S(28), rw = content.Width - rx - Theme.S(24);
+            int x0 = Theme.S(28), colW = Theme.S(400);
+            int rx = x0 + colW + Theme.S(52), rw = content.Width - rx - Theme.S(28);
 
             // Sol sütun: bağlanma modu ve komut
-            SectionLabel(p, "BAĞLANMA MODU", x0, Theme.S(6), colW);
-            modeBtns = new PillButton[3];
+            SectionLabel(p, "Bağlanma modu", x0, Theme.S(6), colW);
+            modeBtns = new FlatButton[3];
             int bw = (colW - Theme.S(16)) / 3;
             for (int i = 0; i < 3; i++)
             {
                 int idx = i;
-                modeBtns[i] = new PillButton(ModeNames[i], false) { Bounds = new Rectangle(x0 + i * (bw + Theme.S(8)), Theme.S(28), bw, Theme.S(32)) };
+                modeBtns[i] = new FlatButton(ModeNames[i], false) { Bounds = new Rectangle(x0 + i * (bw + Theme.S(8)), Theme.S(28), bw, Theme.S(32)) };
                 modeBtns[i].Click += (s, e) => SetAdvMode((ConnectMode)idx);
                 p.Controls.Add(modeBtns[i]);
             }
-            modeDesc = NewLabel("", Theme.F(8f), Theme.Muted, ContentAlignment.TopLeft);
+            modeDesc = NewLabel("", Theme.F(8.5f), Theme.Muted, ContentAlignment.TopLeft);
             modeDesc.SetBounds(x0, Theme.S(66), colW, Theme.S(34));
             p.Controls.Add(modeDesc);
 
@@ -588,29 +621,28 @@ namespace XRNet
             profileCombo.SelectedIndexChanged += (s, e) => AdvChanged();
             p.Controls.Add(profileCombo);
 
-            SectionLabel(p, "ÖZEL PARAMETRELER", x0, Theme.S(140), colW);
+            SectionLabel(p, "Özel parametreler", x0, Theme.S(140), colW);
             customBox = DarkInput(p, new Rectangle(x0, Theme.S(162), colW, Theme.S(62)), true);
             customBox.TextChanged += (s, e) => AdvChanged();
-            flagBtn = new PillButton("+ Parametre ekle", false) { Bounds = new Rectangle(x0, Theme.S(232), Theme.S(170), Theme.S(30)) };
+            flagBtn = new FlatButton("+ Parametre ekle", false) { Bounds = new Rectangle(x0, Theme.S(232), Theme.S(170), Theme.S(30)) };
             flagBtn.Click += (s, e) => flagMenu.Show(flagBtn, new Point(0, flagBtn.Height));
             tip.SetToolTip(flagBtn, "GoodbyeDPI'ın bütün seçenekleri, gruplanmış ve Türkçe açıklamalı.");
             p.Controls.Add(flagBtn);
-            var allLbl = NewLabel(DpiOptions.Flags.Length + " seçeneğin hepsi menüde", Theme.F(7.75f), Theme.Muted, ContentAlignment.MiddleRight);
+            var allLbl = NewLabel(DpiOptions.Flags.Length + " seçeneğin hepsi menüde", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleRight);
             allLbl.SetBounds(flagBtn.Right, Theme.S(232), colW - flagBtn.Width, Theme.S(30));
             p.Controls.Add(allLbl);
             BuildFlagMenu();
 
-            SectionLabel(p, "ÇALIŞACAK KOMUT", x0, Theme.S(272), colW);
-            cmdPreview = new Label
-            {
-                BackColor = Theme.Card, ForeColor = Theme.Cyan, Font = new Font("Consolas", 8.25f), AutoSize = false,
-                Bounds = new Rectangle(x0, Theme.S(294), colW, Theme.S(118)), Padding = new Padding(Theme.S(10), Theme.S(8), Theme.S(8), Theme.S(6))
-            };
-            p.Controls.Add(cmdPreview);
+            SectionLabel(p, "Çalışacak komut", x0, Theme.S(272), colW);
+            var cmdHost = new Panel { Bounds = new Rectangle(x0, Theme.S(296), colW, content.Height - Theme.S(296 + 22)), Padding = new Padding(Theme.S(11), Theme.S(9), Theme.S(9), Theme.S(9)) };
+            cmdHost.Paint += (s, e) => PaintField(e.Graphics, cmdHost);
+            cmdPreview = new Label { BackColor = Theme.Card, ForeColor = Theme.Muted, Font = new Font("Consolas", 8.75f), AutoSize = false, Dock = DockStyle.Fill };
+            cmdHost.Controls.Add(cmdPreview);
+            p.Controls.Add(cmdHost);
 
             // Sağ sütun: ek ayarlar
-            SectionLabel(p, "EK AYARLAR", rx, Theme.S(6), rw);
-            extrasNote = NewLabel("", Theme.F(7.75f), Theme.Muted, ContentAlignment.MiddleRight);
+            SectionLabel(p, "Ek ayarlar", rx, Theme.S(6), rw);
+            extrasNote = NewLabel("", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleRight);
             extrasNote.SetBounds(rx + Theme.S(80), Theme.S(6), rw - Theme.S(80), Theme.S(20));
             p.Controls.Add(extrasNote);
 
@@ -623,11 +655,11 @@ namespace XRNet
             tip.SetToolTip(dnsCombo, "Sağlayıcının DNS'i engelli sitelere sahte cevap verir. GoodbyeDPI DNS isteklerini başka bir sunucuya,\nfarklı bir porta yönlendirerek bunu aşar (--dns-addr / --dns-port, IPv6 için --dnsv6-addr / --dnsv6-port).");
             p.Controls.Add(dnsCombo);
 
-            var alab = NewLabel("Adres", Theme.F(8f), Theme.Muted, ContentAlignment.MiddleLeft);
+            var alab = NewLabel("Adres", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
             alab.SetBounds(rx + Theme.S(60), Theme.S(62), Theme.S(44), Theme.S(28));
             p.Controls.Add(alab);
             dnsAddrBox = DarkInput(p, new Rectangle(rx + Theme.S(104), Theme.S(62), Theme.S(140), Theme.S(28)), false);
-            var portLbl = NewLabel("Port", Theme.F(8f), Theme.Muted, ContentAlignment.MiddleLeft);
+            var portLbl = NewLabel("Port", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
             portLbl.SetBounds(rx + Theme.S(252), Theme.S(62), Theme.S(36), Theme.S(28));
             p.Controls.Add(portLbl);
             dnsPortBox = DarkInput(p, new Rectangle(rx + Theme.S(288), Theme.S(62), rw - Theme.S(288), Theme.S(28)), false);
@@ -637,7 +669,7 @@ namespace XRNet
             quicToggle = new Toggle("QUIC/HTTP3'ü engelle  (-q)") { Bounds = new Rectangle(rx, Theme.S(100), rw, Theme.S(26)) };
             payloadToggle = new Toggle("Büyük paketleri atla, CPU rahatlar  (--max-payload)") { Bounds = new Rectangle(rx, Theme.S(128), rw, Theme.S(26)) };
             blackToggle = new Toggle("Sadece listedeki sitelere uygula  (--blacklist)") { Bounds = new Rectangle(rx, Theme.S(156), rw, Theme.S(26)) };
-            tip.SetToolTip(quicToggle, "Tarayıcılar HTTP/3 (QUIC, UDP) yerine TCP kullanır; GoodbyeDPI sadece TCP'deki engeli aşabildiği için önerilir.");
+            tip.SetToolTip(quicToggle, "Tarayıcılar HTTP/3 (QUIC, UDP) yerine TCP kullanır. Kapalıyken YouTube, Instagram gibi engelsiz siteler daha hızlı açılır;\nengelli bir site tarayıcıda bazen açılıp bazen açılmıyorsa aç. DNS 443. porttaysa (OpenDNS) kendiliğinden eklenir, yoksa paket kaybı olur.");
             tip.SetToolTip(payloadToggle, "Dosya indirme gibi büyük veri paketleri işlenmez; işlemci yükü azalır. Modern modlarda (-5..-9) zaten açık.");
             tip.SetToolTip(blackToggle, "Açıkken GoodbyeDPI sadece aşağıdaki sitelere (ve alt alan adlarına) dokunur, diğer trafik hiç değişmez.");
             foreach (var t in new[] { quicToggle, payloadToggle, blackToggle })
@@ -645,17 +677,17 @@ namespace XRNet
                 t.CheckedChanged += (s, e) => AdvChanged();
                 p.Controls.Add(t);
             }
-            blackBox = DarkInput(p, new Rectangle(rx, Theme.S(188), rw, Theme.S(108)), true);
+            blackBox = DarkInput(p, new Rectangle(rx, Theme.S(190), rw, content.Height - Theme.S(190 + 118)), true);
             blackBox.TextChanged += (s, e) => AdvChanged();
             tip.SetToolTip(blackBox, "Her satıra bir site. Alt alan adları da kapsanır (discord.com → cdn.discord.com).");
 
             advMsg = NewLabel("", Theme.F(8.25f), Theme.Muted, ContentAlignment.TopLeft);
-            advMsg.SetBounds(rx, Theme.S(304), rw, Theme.S(44));
+            advMsg.SetBounds(rx, content.Height - Theme.S(110), rw, Theme.S(44));
             p.Controls.Add(advMsg);
 
-            var reset = new PillButton("Varsayılan", false) { Bounds = new Rectangle(rx, content.Height - Theme.S(60), Theme.S(110), Theme.S(38)) };
+            var reset = new FlatButton("Varsayılan", false) { Bounds = new Rectangle(rx, content.Height - Theme.S(60), Theme.S(110), Theme.S(38)) };
             reset.Click += (s, e) => LoadAdvUi(new DpiOptions(), "Varsayılanlar yüklendi. Kalıcı olması için \"Kaydet ve uygula\"ya bas.");
-            var save = new PillButton("KAYDET VE UYGULA", true) { Bounds = new Rectangle(reset.Right + Theme.S(10), reset.Top, rw - reset.Width - Theme.S(10), Theme.S(38)) };
+            var save = new FlatButton("Kaydet ve uygula", true) { Bounds = new Rectangle(reset.Right + Theme.S(10), reset.Top, rw - reset.Width - Theme.S(10), Theme.S(38)) };
             save.Click += (s, e) => SaveAdvanced();
             p.Controls.Add(reset); p.Controls.Add(save);
 
@@ -698,7 +730,7 @@ namespace XRNet
             }
             else if (tokens.Contains(f.Flag) || tokens.Any(t => t.StartsWith(f.Flag + "=", StringComparison.Ordinal)))
             {
-                ShowAdvMsg(f.Flag + " zaten ekli.", Theme.Amber);
+                ShowAdvMsg(f.Flag + " zaten ekli.", Theme.Amp);
                 return;
             }
             else customBox.Text = (text.Length > 0 ? text + " " : "") + f.Insert;
@@ -769,8 +801,8 @@ namespace XRNet
             var order = previewMode ? DpiEngine.Profiles.Where(x => x.AutoScan).ToList() : DpiEngine.AutoOrder();
             cmdPreview.Text = o.Describe(order);
             string err = o.Validate();
-            if (err != null) ShowAdvMsg(err, Theme.Amber);
-            else if (advMsg.ForeColor == Theme.Amber) ShowAdvMsg("", Theme.Muted);
+            if (err != null) ShowAdvMsg(err, Theme.Amp);
+            else if (advMsg.ForeColor == Theme.Amp) ShowAdvMsg("", Theme.Muted);
         }
 
         private void ShowAdvMsg(string text, Color c)
@@ -791,9 +823,9 @@ namespace XRNet
             {
                 engine.Stop();
                 engine.Start(false);
-                ShowAdvMsg("Kaydedildi. Erişim yeni ayarla yeniden açılıyor…", Theme.Green);
+                ShowAdvMsg("Kaydedildi. Erişim yeni ayarla yeniden açılıyor…", Theme.Amp);
             }
-            else ShowAdvMsg("Kaydedildi. Erişim sayfasında AÇ'a basınca bu ayarla açılır.", Theme.Green);
+            else ShowAdvMsg("Kaydedildi. Bağlantı sayfasında Aç'a basınca bu ayarla açılır.", Theme.Amp);
         }
 
         // ---------------- Günlük sayfası ----------------
@@ -801,22 +833,25 @@ namespace XRNet
         private void BuildLogPage()
         {
             var p = NewPage();
-            int m = Theme.S(20);
-            var host = new Panel { BackColor = Theme.Card, Bounds = new Rectangle(m, Theme.S(8), content.Width - m * 2, content.Height - Theme.S(70)), Padding = new Padding(Theme.S(12)) };
+            int m = Theme.S(28);
+            var host = new Panel { BackColor = Theme.Bg, Bounds = new Rectangle(m, Theme.S(12), content.Width - m - Theme.S(12), content.Height - Theme.S(84)) };
             logBox = new TextBox
             {
                 Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
-                BackColor = Theme.Card, ForeColor = Theme.Muted, Font = new Font("Consolas", 8.75f), Dock = DockStyle.Fill, WordWrap = true
+                BackColor = Theme.Bg, ForeColor = Theme.Text, Font = new Font("Consolas", 9.25f), Dock = DockStyle.Fill, WordWrap = true
             };
             logBox.Text = string.Join(Environment.NewLine, Log.Snapshot());
+            Theme.DarkScroll(logBox);
             host.Controls.Add(logBox);
             p.Controls.Add(host);
 
-            var copy = new PillButton("Kopyala", false) { Bounds = new Rectangle(m, host.Bottom + Theme.S(12), Theme.S(110), Theme.S(36)) };
+            var copy = new FlatButton("Kopyala", false) { Bounds = new Rectangle(m, host.Bottom + Theme.S(12), Theme.S(110), Theme.S(36)) };
             copy.Click += (s, e) => { if (logBox.Text.Length > 0) Clipboard.SetText(logBox.Text); };
-            var folder = new PillButton("Klasörü aç", false) { Bounds = new Rectangle(copy.Right + Theme.S(10), copy.Top, Theme.S(120), Theme.S(36)) };
+            var folder = new FlatButton("Klasörü aç", false) { Bounds = new Rectangle(copy.Right + Theme.S(10), copy.Top, Theme.S(120), Theme.S(36)) };
             folder.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + AppPaths.DataDir + "\""); } catch { } };
-            p.Controls.Add(copy); p.Controls.Add(folder);
+            var ver = NewLabel("XR Net " + AppPaths.Version, Theme.F(9f), Theme.Muted, ContentAlignment.MiddleRight);
+            ver.SetBounds(content.Width - Theme.S(228), copy.Top, Theme.S(200), copy.Height);
+            p.Controls.Add(copy); p.Controls.Add(folder); p.Controls.Add(ver);
         }
 
         private void AppendLog(string line)
@@ -953,7 +988,7 @@ namespace XRNet
                 if (DpiEngine.LegacyServiceRunning())
                 {
                     Log.Info("Eski GoodbyeDPI servisi çalıştığı için otomatik bağlanma atlandı");
-                    if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski GoodbyeDPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp AÇ'a bas.", ToolTipIcon.Warning);
+                    if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski GoodbyeDPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp Aç'a bas.", ToolTipIcon.Warning);
                 }
                 else engine.Start(true);
             }
@@ -1013,6 +1048,7 @@ namespace XRNet
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            line.Dispose();
             engine.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             base.OnFormClosed(e);
@@ -1026,15 +1062,23 @@ namespace XRNet
             // Erişim sayfası: kapalı ve örnek "aktif" görünüm
             SelectPage(0);
             Snap(Path.Combine(dir, "1-erisim-kapali.png"));
-            goBtn.Mode = GoMode.On; goBtn.MainText = "KAPAT"; goBtn.SubText = "● aktif";
-            statusLbl.Text = "Erişim açık"; statusLbl.ForeColor = Theme.Green; subLbl.Text = "2 engelli site açıldı";
-            ispCard.Set("Türk Telekom", Theme.Text); profileCard.Set("TR Standart + DNS", Theme.Cyan); sitesCard.Set("2/2 açılıyor", Theme.Green);
+            ShowMode(GoMode.Busy, "Vazgeç");
+            statusLbl.Set("Bağlanıyor", Theme.Text); subLbl.Set("Açılıyor: TR Standart + DNS", Theme.Muted);
+            Snap(Path.Combine(dir, "1b-erisim-baglaniyor.png"));
+            ShowMode(GoMode.On, "Kapat");
+            var rnd = new Random(7);
+            for (int i = 0; i < LinePing.Keep; i++) line.Add(i == 21 ? float.NaN : 11 + (float)rnd.NextDouble() * 9);
+            statusLbl.Set("Erişim açık", Theme.Text); subLbl.Set("2/2 test sitesi açık, 1,4 sn'de bağlandı", Theme.Muted);
+            ispLbl.Set("Türk Telekom", Theme.Text); profileLbl.Set("TR Standart + DNS", Theme.Muted);
+            foreach (InfoRow r in siteRows.Controls) r.Set("açılıyor", Theme.Muted);
             Snap(Path.Combine(dir, "2-erisim-acik.png"));
             SelectPage(1);
             TweakManager.Refresh();
             UpdateTweakUi();
-            gauge.SetInstant(187.4); gauge.Caption = "İNDİRME";
-            pingCell.Set("9", "ms · jitter 2"); downCell.Set("187", null); upCell.Set("21.3", null);
+            for (int i = 0; i < 56; i++) trace.Add(187 * (1 - Math.Exp(-i / 6.0)) + 9 * Math.Sin(i * 1.3), false);
+            for (int i = 0; i < 50; i++) trace.Add(21 * (1 - Math.Exp(-i / 5.0)) + Math.Sin(i * 1.7), true);
+            trace.SetInstant(187.4); trace.Caption = "Mbps indirme";
+            pingRow.Set("9 ms, dalgalanma 2", Theme.Muted); downRow.Set("187 Mbps", Theme.Muted); upRow.Set("21,3 Mbps", Theme.Muted);
             Snap(Path.Combine(dir, "3-hizlandir.png"));
             SelectPage(2);
             Snap(Path.Combine(dir, "4-gelismis-otomatik.png"));
@@ -1067,7 +1111,7 @@ namespace XRNet
         private void Snap(string path)
         {
             Animator.FastForward(1.5f);
-            goBtn.SkipTransitions();
+            hat.SkipTransitions();
             Application.DoEvents();
             using (var bmp = new Bitmap(Width, Height))
             {

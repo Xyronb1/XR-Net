@@ -182,18 +182,27 @@ namespace XRNet
                 EngineSim.Mode = EngineSim.Ok;
                 check(waitFor(() => e.StatusText == "Erişim açık" && e.SubText.Contains("toparlandı"), 8000), "İnternet gelince toparlandı -> " + st());
 
-                // 4) DNS takılır: goodbyedpi yeniden başlatılıp yedek Yandex sunucusuna geçmeli
-                bool hasDns = EngineSim.LastArgs.Contains("--dns-addr 77.88.8.8 ");
+                // 4) DNS takılır: goodbyedpi yeniden başlatılıp başka sunucuya geçmeli
+                bool hasDns = DnsPicker.Find(EngineSim.LastArgs) == DnsPicker.Servers[0];
                 sb.AppendLine("INFO Profil komutu: " + EngineSim.LastArgs);
                 EngineSim.Mode = EngineSim.DnsBroken;
                 if (hasDns)
                 {
-                    check(waitFor(() => EngineSim.LastArgs.Contains("--dns-addr 77.88.8.1 "), 10000), "DNS takılınca yedek sunucuya geçti -> " + EngineSim.LastArgs);
+                    check(waitFor(() => DnsPicker.Find(EngineSim.LastArgs) == DnsPicker.Servers[1], 10000), "DNS takılınca yedek sunucuya geçti -> " + EngineSim.LastArgs);
                     check(waitFor(() => e.StatusText == "Erişim açık" && e.SubText.Contains("toparlandı"), 8000), "DNS sonrası toparlandı -> " + st());
                 }
                 else sb.AppendLine("INFO Profilde DNS yönlendirmesi yok, DNS senaryosu atlandı");
                 EngineSim.Mode = EngineSim.Ok;
                 waitFor(() => e.State == DpiState.On && e.StatusText == "Erişim açık", 15000);
+
+                // 4b) Tek site kapanır, diğeri açık: tarama yok, en çok bir yenileme, "Kısmen açık"; site dönünce düzelir
+                starts = EngineSim.Starts;
+                EngineSim.Mode = EngineSim.OneSiteDown;
+                check(waitFor(() => e.StatusText == "Kısmen açık", 12000), "Tek site kapanınca kısmen açık kaldı -> " + st());
+                Thread.Sleep(3000);
+                check(EngineSim.Starts - starts <= 1 && e.State == DpiState.On, "Tek site için tarama yapılmadı (yenileme: " + (EngineSim.Starts - starts) + ") -> " + st());
+                EngineSim.Mode = EngineSim.Ok;
+                check(waitFor(() => e.StatusText == "Erişim açık", 8000), "Site dönünce tam açığa geçti -> " + st());
 
                 // 5) Siteler hiçbir ayarla açılmaz: yeniden başlat -> baştan tara -> hata; sonra kendiliğinden tekrar dener
                 EngineSim.Mode = EngineSim.SitesBlocked;
@@ -269,11 +278,24 @@ namespace XRNet
 
             // Komut oluşturma
             var o = new DpiOptions();
-            check(o.Compose(DpiEngine.FindProfile("tr-std")) == "-5 --set-ttl 5 -q " + DpiOptions.YandexDns, "Compose tr-std -> " + o.Compose(DpiEngine.FindProfile("tr-std")));
-            check(o.Compose(DpiEngine.FindProfile("tr-alt1")) == "--set-ttl 3 -q", "Compose tr-alt1 (DNS'siz) -> " + o.Compose(DpiEngine.FindProfile("tr-alt1")));
+            check(o.Compose(DpiEngine.FindProfile("tr-std")) == "-5 --set-ttl 5 " + DnsPicker.Servers[0].Args, "Compose tr-std -> " + o.Compose(DpiEngine.FindProfile("tr-std")));
+            check(DnsPicker.Servers.All(s => DpiOptions.ValidateArgs("-5 -q " + s.Args) == null), "DNS sunucularının parametreleri geçerli");
+            check(DnsPicker.Servers.All(s => (s.Port == DnsServer.QuicPort) == s.Args.StartsWith("-q ", StringComparison.Ordinal))
+                && !DnsPicker.Swap("-5 " + DnsPicker.Servers[0].Args, DnsPicker.Servers[2]).Contains("-q"), "443. porttaki DNS'le QUIC kapalı, diğerlerinde açık");
+            check(DnsPicker.Swap("-5 " + DpiOptions.YandexDns, DnsPicker.Servers[0]) == "-5 " + DnsPicker.Servers[0].Args
+                && DnsPicker.Swap("-5 --dns-addr 1.2.3.4", DnsPicker.Servers[0]) == "-5 --dns-addr 1.2.3.4", "DNS sunucusu değiştirme (özel adrese dokunmaz)");
+            var q = DnsPicker.BuildQuery("tr.rbxcdn.com", 7);
+            var head = new byte[] { 0, 7, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0 }.Concat(q.Skip(12));
+            var alias = head.Concat(new byte[] { 0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 20, 0, 2, 0xC0, 15 }).ToArray();
+            var real = head.Concat(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 20, 0, 4, 99, 84, 152, 87 }).ToArray();
+            check(!DnsPicker.HasAddress(alias, alias.Length) && DnsPicker.HasAddress(real, real.Length) && !DnsPicker.HasAddress(real, 40), "IP'siz DNS cevabı eksik sayılıyor");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var best = DnsPicker.Pick(DnsPicker.Servers);
+            sb.AppendLine("INFO DNS seçimi: " + (best == null ? "cevap yok" : best.Name + ", Roblox resimleri " + (DnsPicker.IsComplete(best) ? "çözülüyor" : "ÇÖZÜLMÜYOR")) + ", " + clock.ElapsedMilliseconds + " ms");
+            check(o.Compose(DpiEngine.FindProfile("tr-alt1")) == "--set-ttl 3", "Compose tr-alt1 (DNS'siz) -> " + o.Compose(DpiEngine.FindProfile("tr-alt1")));
             o = new DpiOptions { Dns = "custom", DnsAddr = "1.1.1.1", DnsPort = "5353", Quic = true, MaxPayload = true, BlacklistOn = true };
             string c1 = o.Compose(DpiEngine.FindProfile("leg-1"));
-            check(c1 == "-1 -q --dns-addr 1.1.1.1 --dns-port 5353 --max-payload --blacklist blacklist.txt" && DpiOptions.ValidateArgs(c1) == null, "Compose ek ayarlar -> " + c1);
+            check(c1 == "-1 --dns-addr 1.1.1.1 --dns-port 5353 -q --max-payload --blacklist blacklist.txt" && DpiOptions.ValidateArgs(c1) == null, "Compose ek ayarlar -> " + c1);
             o = new DpiOptions { Dns = "off" };
             string c2 = o.Compose(DpiEngine.FindProfile("tr-alt5"));
             check(c2 == "-9", "Compose -9 (QUIC zaten içinde) -> " + c2);
@@ -379,7 +401,7 @@ namespace XRNet
         }
     }
 
-    /// <summary>Animasyon saatinin gerçek kare hızını ölçer (yönetici gerekmez): dönen AÇ düğmesi 3 sn çizilir.</summary>
+    /// <summary>Animasyon saatinin gerçek kare hızını ölçer (yönetici gerekmez): X üç saniye boyunca yazılır.</summary>
     internal static class AnimBench
     {
         public static int Run(string outFile)
@@ -387,7 +409,7 @@ namespace XRNet
             Application.EnableVisualStyles();
             var form = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
                 Location = new System.Drawing.Point(0, 0), Size = new System.Drawing.Size(260, 260), Opacity = 0.02, BackColor = Theme.Bg, TopMost = true };
-            var go = new GoButton { Dock = DockStyle.Fill };
+            var go = new HatPanel { Dock = DockStyle.Fill };
             form.Controls.Add(go);
             var sw = new System.Diagnostics.Stopwatch();
             int startFrames = 0;
@@ -404,7 +426,7 @@ namespace XRNet
             // Tek kare çizim maliyeti (ms): 120 kez bitmap'e çiz
             double paintMs;
             using (var f2 = new Form { Size = new System.Drawing.Size(260, 260) })
-            using (var g2 = new GoButton { Size = new System.Drawing.Size(236, 236), Mode = GoMode.Busy })
+            using (var g2 = new HatPanel { Size = new System.Drawing.Size(236, 236), Mode = GoMode.Busy })
             using (var bmp = new System.Drawing.Bitmap(236, 236))
             {
                 f2.Controls.Add(g2);

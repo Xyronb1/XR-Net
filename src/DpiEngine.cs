@@ -73,7 +73,7 @@ namespace XRNet
     /// <summary>Bekçi testi (--watchtest): ağ durumunu taklit eder, goodbyedpi yerine ping çalıştırır.</summary>
     internal static class EngineSim
     {
-        public const int Ok = 0, SitesBlocked = 1, NoNet = 2, DnsBroken = 3, Crash = 4;
+        public const int Ok = 0, SitesBlocked = 1, NoNet = 2, DnsBroken = 3, Crash = 4, OneSiteDown = 5;
         public static volatile bool On;
         public static volatile int Mode;
         public static volatile string LastArgs = "";
@@ -86,41 +86,46 @@ namespace XRNet
             switch (Mode)
             {
                 case NoNet: detail = "DNS HostNotFound"; break;
-                // DNS bozuk: yedek Yandex sunucusuna (77.88.8.1) geçilince düzelir
-                case DnsBroken: detail = LastArgs.Contains("--dns-addr 77.88.8.1 ") ? null : "DNS zaman aşımı"; break;
+                // DNS bozuk: başka bir sunucuya geçilince düzelir
+                case DnsBroken: detail = DnsPicker.Find(LastArgs) != DnsPicker.Servers[0] ? null : "DNS zaman aşımı"; break;
                 case SitesBlocked: detail = control ? null : "TLS kesildi"; break;
+                case OneSiteDown: detail = host == "roblox.com" ? "TLS kesildi" : null; break;
                 default: detail = null; break;
             }
             Thread.Sleep(20);
             return new ProbeResult { Host = host, Ok = detail == null, Detail = detail ?? "ok" };
         }
+
+        public static DnsServer PickDns(DnsServer[] candidates) { return Mode == NoNet ? null : candidates[0]; }
     }
 
     internal sealed class DpiEngine : IDisposable
     {
         public const string ControlHost = "www.google.com";
         public const string DefaultTargets = "discord.com, roblox.com";
-        private const int ProbeTimeout = 2500;
+        private const int ProbeTimeout = 2500, PatientTimeout = 5000;
         private const int StartupCheckMs = 700;
 
         // Otomatik sıra: GoodbyeDPI-Turkey betikleri (ana + alternatif 1-6) ve upstream modern modlar.
         // Elle seçilebilenler (AutoScan=false) ile -1..-9 hazır modların hepsine ulaşılır.
+        // Betiklerdeki -q burada yok: QUIC paketini sessizce düşürür, engelsiz siteler (YouTube, Instagram) de her
+        // açılışta cevapsız kalıp TCP'ye geçmeyi bekler. İsteyen Gelişmiş sayfasından açar.
         public static readonly DpiProfile[] Profiles =
         {
-            new DpiProfile("tr-std",  "TR Standart + DNS",   "-5 --set-ttl 5 -q", true,  true),
-            new DpiProfile("tr-alt4", "TR Alternatif 4",     "-5 -q",             true,  true),
+            new DpiProfile("tr-std",  "TR Standart + DNS",   "-5 --set-ttl 5",    true,  true),
+            new DpiProfile("tr-alt4", "TR Alternatif 4",     "-5",                true,  true),
             new DpiProfile("tr-alt5", "TR Alternatif 5",     "-9",                true,  true),
-            new DpiProfile("tr-alt3", "TR Alternatif 3",     "--set-ttl 3 -q",    true,  true),
-            new DpiProfile("mod-6",   "Modern 6 + DNS",      "-6 -q",             true,  true),
-            new DpiProfile("mod-7",   "Modern 7 + DNS",      "-7 -q",             true,  true),
-            new DpiProfile("leg-1",   "Uyumlu (eski) + DNS", "-1 -q",             true,  true),
-            new DpiProfile("tr-alt2", "TR Alternatif 2",     "-5 -q",             false, true),
+            new DpiProfile("tr-alt3", "TR Alternatif 3",     "--set-ttl 3",       true,  true),
+            new DpiProfile("mod-6",   "Modern 6 + DNS",      "-6",                true,  true),
+            new DpiProfile("mod-7",   "Modern 7 + DNS",      "-7",                true,  true),
+            new DpiProfile("leg-1",   "Uyumlu (eski) + DNS", "-1",                true,  true),
+            new DpiProfile("tr-alt2", "TR Alternatif 2",     "-5",                false, true),
             new DpiProfile("tr-alt6", "TR Alternatif 6",     "-9",                false, true),
-            new DpiProfile("tr-alt1", "TR Alternatif 1",     "--set-ttl 3 -q",    false, true),
-            new DpiProfile("leg-2",   "Eski mod 2 + DNS",    "-2 -q",             true,  false),
-            new DpiProfile("leg-3",   "Eski mod 3 + DNS",    "-3 -q",             true,  false),
-            new DpiProfile("leg-4",   "Eski mod 4 + DNS",    "-4 -q",             true,  false),
-            new DpiProfile("mod-8",   "Modern 8 + DNS",      "-8 -q",             true,  false),
+            new DpiProfile("tr-alt1", "TR Alternatif 1",     "--set-ttl 3",       false, true),
+            new DpiProfile("leg-2",   "Eski mod 2 + DNS",    "-2",                true,  false),
+            new DpiProfile("leg-3",   "Eski mod 3 + DNS",    "-3",                true,  false),
+            new DpiProfile("leg-4",   "Eski mod 4 + DNS",    "-4",                true,  false),
+            new DpiProfile("mod-8",   "Modern 8 + DNS",      "-8",                true,  false),
         };
 
         private static readonly DpiProfile CustomProfile = new DpiProfile("custom", "Özel parametre", "", false, false);
@@ -156,7 +161,7 @@ namespace XRNet
         {
             State = DpiState.Off;
             StatusText = "Kapalı";
-            SubText = "Başlatmak için AÇ'a bas";
+            SubText = "Engelli siteler açılmaz";
             Isp = new IspInfo();
             LastProbe = new List<ProbeResult>();
         }
@@ -575,8 +580,15 @@ namespace XRNet
                 runs = new List<DpiRun> { new DpiRun(p, opt.Compose(p)) };
             }
             else runs = BuildRuns(opt);
-            // Bekçi bu oturumda yedek Yandex DNS'e geçtiyse taramada da onu kullan
-            if (altDns) runs = runs.Select(r => new DpiRun(r.Profile, r.Args.Replace(DnsMain, DnsAlt))).ToList();
+            // Hangi DNS bütün adları (Roblox'un resim sunucusu dahil) tam çözüyorsa onu kullan. Özel komuta dokunulmaz.
+            dnsAuto = opt.Mode != ConnectMode.Custom && opt.Dns == "auto";
+            if (dnsAuto && runs.Any(r => DnsPicker.Find(r.Args) != null))
+            {
+                var server = DnsPicker.Pick(DnsPicker.Servers) ?? dnsNow;
+                if (server != dnsNow) Log.Info("DNS: {0} ({1}:{2})", server.Name, server.V4, server.Port);
+                dnsNow = server;
+                runs = runs.Select(r => new DpiRun(r.Profile, DnsPicker.Swap(r.Args, server))).ToList();
+            }
 
             // 1) Hızlı yol: ilk adayı hemen aç, erişim hemen gelsin; testi arkasından yap.
             var first = runs[0];
@@ -590,8 +602,24 @@ namespace XRNet
             Finish(token, DpiState.On, "Erişim açık", "Hızlı kontrol yapılıyor…");
             var res = Measure(first, hosts);
             token.ThrowIfCancellationRequested();
-            int score = Score(res);
-            if (manual || score == targets.Count || (score > 0 && score >= KnownScore(first.Profile, key)))
+            int score = Score(res), known = KnownScore(first.Profile, key);
+            if (!manual && score < targets.Count && score < known && (score < 0 || known != int.MaxValue))
+            {
+                // Bu ayar daha önce çalıştı ya da internetin kendisi cevap vermedi: çoğu zaman hat o an yavaştır
+                // (açılış, uyku dönüşü). Bütün profilleri taramadan önce daha sabırlı bir kez daha bak.
+                Finish(token, DpiState.On, "Erişim açık", "Hat yavaş, bir daha bakılıyor…");
+                var again = Measure(first, hosts, PatientTimeout);
+                token.ThrowIfCancellationRequested();
+                if (Score(again) >= score) { res = again; score = Score(again); }
+                if (!res[0].Ok && !RawNetUp())
+                {
+                    // Hat yok: taramak bir şey değiştirmez, bekçi internet gelince kendisi açar
+                    StopProcess(token);
+                    Finish(token, DpiState.Error, "İnternet yok", "Gelince kendiliğinden açılacak");
+                    return;
+                }
+            }
+            if (manual || score == targets.Count || (score > 0 && score >= known))
             {
                 Accept(token, first, res, clock, key, !manual);
                 return;
@@ -661,11 +689,11 @@ namespace XRNet
         }
 
         /// <summary>DNS önbelleğini temizleyip kontrol sitesi + hedefleri paralel test eder.</summary>
-        private static List<ProbeResult> Measure(DpiRun run, List<string> hosts)
+        private static List<ProbeResult> Measure(DpiRun run, List<string> hosts, int timeoutMs = ProbeTimeout)
         {
             FlushDns();
             var sw = Stopwatch.StartNew();
-            var res = ProbeAll(hosts, ProbeTimeout);
+            var res = ProbeAll(hosts, timeoutMs);
             Log.Info("    {0} ({1} ms): {2}", run.Profile.Id, sw.ElapsedMilliseconds,
                 string.Join(", ", res.Select(r => r.Host + ":" + (r.Ok ? "ok" : r.Detail))));
             return res;
@@ -704,6 +732,7 @@ namespace XRNet
             watchHosts = res.Select(r => r.Host).ToList();
             watchOk = ok;
             failStreak = 0;
+            partialStreak = 0;
             netDown = false;
             string text = ok == targetRes.Count ? "Erişim açık" : !res[0].Ok ? "İnternet yanıt vermiyor" : ok == 0 ? "Açık, siteler açılmadı" : "Kısmen açık";
             Finish(token, DpiState.On, text, string.Format("{0}/{1} test sitesi açık · {2:0.0} sn'de bağlandı",
@@ -884,15 +913,17 @@ namespace XRNet
         //  * 30 sn'de bir (ağ değişince / uykudan dönünce birkaç sn içinde) kontrol sitesi + hedefler denenir.
         //    Her şey yolundaysa hiçbir şey yapılmaz, günlüğe de yazılmaz.
         //  * İnternet tamamen gittiyse (IP'ye bile bağlanılamıyorsa) sadece beklenir.
-        //  * İnternet var ama siteler/DNS takıldıysa: 5 sn sonra bir daha bakılır (anlık takılma olabilir);
+        //  * Sadece bazı siteler takıldıysa (diğerleri açık): ayar çalışıyor demektir, tarama yapılıp açık bağlantılar
+        //    koparılmaz. Üç tur üst üste kapalıysa goodbyedpi bir kez yenilenir, düzelmezse "Kısmen açık" kabul edilir.
+        //  * İnternet var ama siteler/DNS tamamen takıldıysa: 5 sn sonra bir daha bakılır (anlık takılma olabilir);
         //    yine kötüyse goodbyedpi yeniden başlatılır (DNS hatasıysa yedek Yandex sunucusuna geçilir);
         //    o da yetmezse baştan en uygun profil aranır.
         //  * Hata durumunda takılı kalınmaz: hat gelince kendiliğinden yeniden denenir.
 
         internal static int WatchOkMs = 30000, WatchRetryMs = 5000;
         internal static TimeSpan ErrorRetrySlow = TimeSpan.FromMinutes(5), ErrorRetryFast = TimeSpan.FromSeconds(15);
-        private const int WatchProbeMs = 4000;
-        private const string DnsMain = "--dns-addr 77.88.8.8 ", DnsAlt = "--dns-addr 77.88.8.1 ";
+        private const int WatchProbeMs = 4000, PartialPatience = 3;
+        private const int DnsCheckEvery = 10; // sağlıklıyken kaç turda bir DNS'in eksiksizliğine bakılır (~5 dk)
         private static readonly IPEndPoint[] RawTargets =
         {
             new IPEndPoint(IPAddress.Parse("1.1.1.1"), 443),
@@ -906,9 +937,11 @@ namespace XRNet
         private bool watchHooked, disposed;
         private int watchBusy;
         private volatile bool wantOn;
-        private volatile bool altDns;
+        private volatile bool dnsAuto;
+        private DnsServer dnsNow = DnsPicker.Servers[0];
+        private int dnsRound;
         private volatile bool quickCheck;
-        private int failStreak;
+        private int failStreak, partialStreak;
         private bool netDown;
         private DateTime lastAutoStart = DateTime.MinValue;
         private List<string> watchHosts;
@@ -1012,6 +1045,24 @@ namespace XRNet
             }
         }
 
+        /// <summary>
+        /// Test siteleri açıkken de DNS bir adı eksik çözmeye başlamış olabilir (Roblox resimleri kaybolur). Daha iyisi varsa
+        /// GoodbyeDPI o sunucuyla yenilenir; açık bağlantılar kopmaz, GoodbyeDPI yalnız yeni bağlantıların ilk paketine dokunur.
+        /// </summary>
+        private void CheckDns(DpiRun run, CancellationToken token)
+        {
+            var used = dnsAuto ? DnsPicker.Find(run.Args) : null;
+            if (used == null || DnsPicker.ActiveIsComplete() || DnsPicker.ActiveIsComplete()) return; // tek kayıp paket yanıltmasın
+            // Aynı porttaki sunucuların cevabı da GoodbyeDPI'a takılır, sadece farklı porttakiler sınanabilir
+            var best = DnsPicker.Pick(DnsPicker.Servers.Where(s => s.Port != used.Port).ToArray());
+            if (best == null || !DnsPicker.IsComplete(best)) return;
+            Log.Info("Bekçi: {0} bazı adları eksik çözüyor, {1} kullanılacak", used.Name, best.Name);
+            dnsNow = best;
+            string err;
+            if (!StartProcess(new DpiRun(run.Profile, DnsPicker.Swap(run.Args, best)), token, out err)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
+            FlushDns();
+        }
+
         /// <summary>Bir kontrol turu; dönen değer bir sonraki kontrole kadar beklenecek ms.</summary>
         private int WatchOnce()
         {
@@ -1043,7 +1094,7 @@ namespace XRNet
             int ok = res.Skip(1).Count(r => r.Ok);
             if (res[0].Ok && ok >= watchOk)
             {
-                if (failStreak > 0 || netDown)
+                if (failStreak > 0 || partialStreak > 0 || netDown || ok > watchOk)
                 {
                     Log.Info("Bekçi: bağlantı normale döndü");
                     LastProbe = res.Skip(1).ToList();
@@ -1051,7 +1102,10 @@ namespace XRNet
                         string.Format("{0}/{1} test sitesi açık · bağlantı toparlandı", ok, res.Count - 1));
                 }
                 failStreak = 0;
+                partialStreak = 0;
+                watchOk = ok;
                 netDown = false;
+                if (++dnsRound % DnsCheckEvery == 0) CheckDns(run, token);
                 return WatchOkMs;
             }
 
@@ -1067,6 +1121,28 @@ namespace XRNet
                 return WatchRetryMs;
             }
 
+            if (res[0].Ok && ok > 0 && !netDown && failStreak == 0)
+            {
+                partialStreak++;
+                Log.Info("Bekçi: bazı siteler kapalı, tur {0}: {1}", partialStreak, why);
+                if (partialStreak < PartialPatience) return WatchRetryMs * 2;
+                if (partialStreak == PartialPatience)
+                {
+                    WatchStatus(token, "Bağlantı toparlanıyor", "GoodbyeDPI yenileniyor…");
+                    FlushDns();
+                    string perr;
+                    if (!StartProcess(run, token, out perr)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", perr);
+                    return WatchRetryMs;
+                }
+                // Yenilemek de yetmedi: büyük ihtimalle sitenin kendi sorunu. Açılınca durum kendiliğinden düzelir.
+                partialStreak = 0;
+                watchOk = ok;
+                LastProbe = res.Skip(1).ToList();
+                WatchStatus(token, "Kısmen açık", string.Format("{0}/{1} test sitesi açık · {2} cevap vermiyor. Kapatıp açınca başka ayarlar denenir.", ok, res.Count - 1,
+                    string.Join(", ", res.Skip(1).Where(r => !r.Ok).Select(r => r.Host))));
+                return WatchOkMs;
+            }
+
             // Hat var: sorun DNS'te ya da DPI aşmada.
             if (netDown) { netDown = false; failStreak = 1; } // kesinti sonrası beklemeden onarıma geç
             failStreak++;
@@ -1077,10 +1153,16 @@ namespace XRNet
             {
                 string args = run.Args;
                 bool dnsIssue = res.Any(r => !r.Ok && r.Detail.StartsWith("DNS", StringComparison.Ordinal));
-                if (dnsIssue && args.Contains(DnsMain)) args = args.Replace(DnsMain, DnsAlt);
-                else if (dnsIssue && args.Contains(DnsAlt)) args = args.Replace(DnsAlt, DnsMain);
-                if (args != run.Args) altDns = args.Contains(DnsAlt);
-                if (args != run.Args) Log.Info("Bekçi: DNS sunucusu değiştiriliyor ({0})", args.Contains(DnsAlt) ? "77.88.8.1" : "77.88.8.8");
+                var used = dnsIssue ? DnsPicker.Find(args) : null;
+                if (used != null)
+                {
+                    // Elle Yandex seçildiyse sadece Yandex'in diğer sunucusuna geçilir
+                    var others = DnsPicker.Servers.Where(s => s != used && (dnsAuto || s.Name.StartsWith("Yandex", StringComparison.Ordinal))).ToArray();
+                    var next = DnsPicker.Pick(others) ?? others[0];
+                    args = DnsPicker.Swap(args, next);
+                    dnsNow = next;
+                    Log.Info("Bekçi: DNS sunucusu değiştiriliyor ({0})", next.Name);
+                }
                 WatchStatus(token, "Bağlantı toparlanıyor", "GoodbyeDPI yeniden başlatılıyor…");
                 FlushDns();
                 string err;

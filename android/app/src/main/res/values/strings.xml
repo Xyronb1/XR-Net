@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">XR Net</string>
+    <string name="widget_info">Tek dokunuşla aç ya da kapat</string>
+    <string name="shortcut_toggle">Aç / kapat</string>
 </resources>

@@ -10,6 +10,8 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import android.system.Os
 import com.xyron.xrnet.core.Desync
 import com.xyron.xrnet.core.Method
@@ -36,7 +38,7 @@ enum class Phase { Off, Working, On, Error }
 data class UiState(
     val phase: Phase = Phase.Off,
     val title: String = "Kapalı",
-    val sub: String = "Başlatmak için dokun",
+    val sub: String = "Engelli siteler açılmaz",
     val method: String? = null,
     val results: List<ProbeResult> = emptyList(),
     val up: Long = 0,
@@ -44,7 +46,12 @@ data class UiState(
     val conns: Int = 0,
     /** Servis (tunel) calisiyor mu; hata durumunda da true olabilir. */
     val active: Boolean = false,
-)
+    /** Erisimin acildigi an (SystemClock.elapsedRealtime); kapaliysa 0. */
+    val since: Long = 0,
+) {
+    /** Ac/kapat dugmesi "kapat" anlamina mi geliyor. */
+    val engaged: Boolean get() = active || phase == Phase.Working
+}
 
 /** Uygulama genelinde durum ve gunluk (servis yazar, arayuz okur). */
 object XrState {
@@ -74,7 +81,10 @@ object XrState {
             new = f(old)
             state.value = new
         }
-        if (old.active != new.active || old.phase != new.phase) appCtx?.let { refreshTile(it) }
+        if (old.active != new.active || old.phase != new.phase) appCtx?.let {
+            refreshTile(it)
+            XrWidget.refresh(it)
+        }
     }
 
     /** Durum degisince sistemden hizli ayarlar dugmesini yeniden cizmesini ister (Android 7+). */
@@ -104,6 +114,24 @@ class Prefs(ctx: Context) {
     var lastMethod: String?
         get() = p.getString("lastMethod", null)
         set(v) = p.edit().putString("lastMethod", v).apply()
+    /** Kullanici en son acik mi birakti (guncelleme ve telefon acilisinda kaldigi yerden devam icin). */
+    var wantOn: Boolean
+        get() = p.getBoolean("wantOn", false)
+        set(v) = p.edit().putBoolean("wantOn", v).apply()
+    var startOnBoot: Boolean
+        get() = p.getBoolean("startOnBoot", false)
+        set(v) = p.edit().putBoolean("startOnBoot", v).apply()
+    /** Pil izni penceresi kendiliginden sadece bir kez acilir. */
+    var batteryAsked: Boolean
+        get() = p.getBoolean("batteryAsked", false)
+        set(v) = p.edit().putBoolean("batteryAsked", v).apply()
+    var tileAdded: Boolean
+        get() = p.getBoolean("tileAdded", false)
+        set(v) = p.edit().putBoolean("tileAdded", v).apply()
+    /** Ana ekrandaki kisayol onerileri kullanici tarafindan kapatildi mi. */
+    var tipsHidden: Boolean
+        get() = p.getBoolean("tipsHidden", false)
+        set(v) = p.edit().putBoolean("tipsHidden", v).apply()
     var theme: String
         get() = p.getString("theme", "system") ?: "system"
         set(v) = p.edit().putString("theme", v).apply()
@@ -112,6 +140,23 @@ class Prefs(ctx: Context) {
         set(v) = p.edit().putString("targets", v).apply()
 
     companion object { const val DEFAULT_TARGETS = "discord.com, roblox.com" }
+}
+
+/** Her hatta (ev Wi-Fi'i, mobil veri...) ogrenilen yontemler; o hatta donunce deneme yapmadan baslanir. */
+private class LineMemory(ctx: Context) {
+    private val p = ctx.getSharedPreferences("xrnet-lines", Context.MODE_PRIVATE)
+
+    fun method(key: String): String? = p.getString("m:$key", null)
+    fun sites(key: String): Set<String> = p.getStringSet("s:$key", null) ?: emptySet()
+
+    fun save(key: String, method: String?, sites: Set<String>) {
+        val e = p.edit()
+        if (p.all.size > MAX_ENTRIES && !p.contains("s:$key")) e.clear()
+        if (method != null) e.putString("m:$key", method)
+        e.putStringSet("s:$key", sites).apply()
+    }
+
+    private companion object { const val MAX_ENTRIES = 40 }
 }
 
 /**
@@ -136,6 +181,7 @@ class XrVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         if (intent?.action == ACTION_STOP) {
+            Prefs(this).wantOn = false
             shutdown("Erişim kapatıldı", byUser = true)
             return START_NOT_STICKY
         }
@@ -210,6 +256,11 @@ class XrVpnService : VpnService() {
     private inner class Session : Thread("xr-control") {
         @Volatile var running = true
         private val prefs = Prefs(this@XrVpnService)
+        private val memory = LineMemory(this@XrVpnService)
+        /** Su an kullanilan hattin kimligi; ogrenilenler bununla saklanir. */
+        private var lineKey: String? = null
+        private val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        private var openedAt = 0L
         @Volatile private var method = initialMethod()
         /** Uygulama tunelin icindeyken disari cikarilamayan soket donguye girer; o yuzden o durumda sart. */
         @Volatile private var protectRequired = false
@@ -225,7 +276,10 @@ class XrVpnService : VpnService() {
         // Yerel proxy'ye sadece tunel baglanabilsin: her acilista rastgele kullanici adi/sifre
         private val user = randomToken()
         private val pass = randomToken()
-        private val srv = SocksServer(hooks, { method }, user, pass, Tunnel.DNS)
+        private val srv = SocksServer(
+            hooks, { method }, user, pass, Tunnel.DNS,
+            userSites = hosts.drop(1).toSet(), everySite = prefs.mode != "auto",
+        )
         private val tunnel = Tunnel(this@XrVpnService, srv, user, pass)
         private var setup = Tunnel.SETUPS[0]
         private var dnsAtOpen = 0L
@@ -241,6 +295,7 @@ class XrVpnService : VpnService() {
                 XrState.log(XrState.about())
                 line.start()
                 srv.start()
+                recallLine()
                 if (!awaitLine()) return
                 if (!openTunnel()) return
                 watch()
@@ -256,6 +311,7 @@ class XrVpnService : VpnService() {
             running = false
             interrupt()
             wakeUp()
+            saveLine()
             synchronized(tunnel) { tunnel.close() }
             srv.stop()
             line.stop()
@@ -265,8 +321,9 @@ class XrVpnService : VpnService() {
         private fun awaitLine(): Boolean {
             var tries = 0
             while (running) {
-                working("Yöntem seçiliyor…", "Hattın deneniyor")
-                val res = viaProxy.probeAll(hosts, 14)
+                working("Bağlanıyor", "Hattın deneniyor")
+                // Hattin calistigi gorulsun yeter; engelli siteler acildiktan sonra denenir
+                val res = viaProxy.probeAny(VERIFY_HOSTS, 14)
                 if (!running) break
                 if (res.any { it.ok }) {
                     XrState.log(line.describe())
@@ -287,7 +344,7 @@ class XrVpnService : VpnService() {
             var reason = ""
             for (s in Tunnel.SETUPS) {
                 if (!running) return false
-                working("Tünel kuruluyor…", "Birkaç saniye sürer")
+                working("Bağlanıyor", "Tünel kuruluyor")
                 val err = synchronized(tunnel) {
                     if (!running) return false
                     protectRequired = s.selfInside
@@ -304,6 +361,7 @@ class XrVpnService : VpnService() {
                 if (problem == null) {
                     XrState.log("Tünel doğrulandı (${s.label}), yöntem: ${method.name}")
                     XrState.log(diagnostics())
+                    publishOpen()
                     return true
                 }
                 if (!running) return false
@@ -326,7 +384,7 @@ class XrVpnService : VpnService() {
             while (running && now() < end) {
                 if (!tunnel.alive) return "motor durdu"
                 if (s.selfInside) {
-                    val r = viaTunnel.probeAll(VERIFY_HOSTS, 6)
+                    val r = viaTunnel.probeAny(VERIFY_HOSTS, 6)
                     // VPN yeni acilinca ilk baglantilar henuz tunele yonlenmemis olabilir: site acildi diye yetinme,
                     // cevaplar gercekten tunelden donmus olmali
                     if (r.any { it.ok } && tunnel.stats()[2] >= MIN_REPLIES) return null
@@ -336,7 +394,7 @@ class XrVpnService : VpnService() {
                     if (srv.dnsOk.get() > dnsAtOpen && tunnel.stats()[2] >= MIN_REPLIES) return null
                     last = "telefonun trafiği tünelden geçmedi"
                 }
-                pause(1_000)
+                pause(300)
             }
             return last
         }
@@ -344,14 +402,21 @@ class XrVpnService : VpnService() {
         /** Bekci: durumu gosterir, hat degisince yontemi yeniden secer, tunel bozulursa yeniden kurar. */
         private fun watch() {
             var cycle = 0
+            var hiccups = 0
+            var received = 0L
             while (running) {
-                val full = cycle % FULL_EVERY == 0
-                var res = probe(if (full) hosts else hosts.take(1))
+                val full = cycle == 0 || (cycle % FULL_EVERY == 0 && power.isInteractive)
+                val before = tunnel.stats()[2]
+                // Telefonun kendi trafigi zaten akiyorsa ayrica yoklamaya gerek yok (pil ve mobil veri)
+                val busy = !full && hiccups == 0 && before - received >= BUSY_REPLIES
+                received = before
+                var res = if (busy) listOf(ProbeResult(Prober.CONTROL, true, "trafik akıyor")) else probe(if (full) hosts else hosts.take(1))
                 if (!full && running && res.none { it.ok }) res = probe(VERIFY_HOSTS)
                 if (!running) return
                 cycle++
-                var next = CHECK_MS
+                var next = if (power.isInteractive) CHECK_MS else CHECK_IDLE_MS
                 if (res.any { it.ok }) {
+                    hiccups = 0
                     if (full) {
                         adoptMethod(res)
                         publishOn(res)
@@ -362,8 +427,18 @@ class XrVpnService : VpnService() {
                     if (!running) return
                     XrState.log("Tünelden açılmadı: ${summary(res)} · tünelsiz: ${summary(direct)}")
                     if (direct.any { it.ok }) {
-                        if (!rebuild()) return
-                        next = 0
+                        // Yeniden kurmak telefondaki butun baglantilari koparir. Tunelden cevap akiyorsa hic yapilmaz (zayif
+                        // sinyal), akmiyorsa da ust uste birkac kez gorulmeden yapilmaz.
+                        val flowing = tunnel.stats()[2] - before >= MIN_REPLIES
+                        if (tunnel.alive && (flowing || hiccups < MAX_HICCUPS)) {
+                            if (flowing) hiccups = 0 else hiccups++
+                            XrState.log(if (flowing) "Hat yavaş, tünel çalışıyor" else "Tünelden cevap gelmedi, yeniden bakılacak ($hiccups/$MAX_HICCUPS)")
+                            next = if (flowing) 15_000 else 3_000
+                        } else {
+                            hiccups = 0
+                            if (!rebuild()) return
+                            next = 0
+                        }
                     } else {
                         waiting(res)
                         next = 8_000
@@ -402,7 +477,23 @@ class XrVpnService : VpnService() {
         private fun probe(list: List<String>) = (if (setup.selfInside) viaTunnel else viaProxy).probeAll(list, if (list.size > 2) 28 else 10)
 
         private fun initialMethod(): Method =
-            Desync.find(if (prefs.mode != "auto") prefs.mode else prefs.lastMethod) ?: Desync.PROFILES[0]
+            Desync.find(if (prefs.mode != "auto") prefs.mode else lineKey?.let(memory::method) ?: prefs.lastMethod) ?: Desync.PROFILES[0]
+
+        /** Hattin kimligi belli olunca (genelde birkac ms) o hatta ogrenilenleri geri yukler. */
+        private fun recallLine() {
+            val end = now() + LINE_KEY_MS
+            lineKey = line.key()
+            while (running && lineKey == null && now() < end) {
+                Thread.sleep(25)
+                lineKey = line.key()
+            }
+            method = initialMethod()
+            lineKey?.let { srv.importMethods(memory.sites(it)) }
+        }
+
+        private fun saveLine() {
+            lineKey?.let { memory.save(it, method.id.takeIf { prefs.mode == "auto" && method != Desync.PLAIN }, srv.exportMethods()) }
+        }
 
         /** Otomatik mod: acilan sitelerin cogu baska bir yontemle acildiysa genel yontem o olur. */
         private fun adoptMethod(res: List<ProbeResult>) {
@@ -428,9 +519,10 @@ class XrVpnService : VpnService() {
 
         private fun consumeLineChange(): Boolean {
             if (!lineChanged) return false
+            saveLine()
             lineChanged = false
             srv.networkChanged()
-            method = initialMethod()
+            recallLine()
             return true
         }
 
@@ -442,7 +534,8 @@ class XrVpnService : VpnService() {
         private fun diagnostics(): String {
             val st = tunnel.stats()
             return "Teşhis: tünel ${st[0]} paket okundu / ${st[2]} yazıldı · TCP ${srv.tcpSessions.get()} · UDP ${srv.udpSessions.get()} · " +
-                "DNS ${srv.dnsOk.get()} tamam ${srv.dnsFail.get()} hata (${srv.dns.source}) · çıkış hatası ${hooks.failures.get()}" +
+                "DNS ${srv.dnsOk.get()} tamam ${srv.dnsFail.get()} hata (${srv.dns.source}) · çıkış hatası ${hooks.failures.get()} · " +
+                "ping ${if (tunnel.pinging) "var" else "yok"}" +
                 (tunnel.lastError()?.let { " · motor: $it" } ?: "")
         }
 
@@ -457,6 +550,15 @@ class XrVpnService : VpnService() {
             updateNotification("İnternet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
         }
 
+        /** Tunel dogrulandi: internet ve acilan siteler hazir; test sitelerinin sonucu arkadan gelir. */
+        private fun publishOpen() {
+            if (openedAt == 0L) openedAt = SystemClock.elapsedRealtime()
+            XrState.set {
+                UiState(phase = Phase.On, title = "Erişim açık", sub = "Test siteleri deneniyor", method = method.name, active = true, since = openedAt)
+            }
+            updateNotification("DPI açık", method.name)
+        }
+
         private fun publishOn(res: List<ProbeResult>) {
             val targets = res.drop(1)
             val ok = targets.count { it.ok }
@@ -464,8 +566,9 @@ class XrVpnService : VpnService() {
             val sub = "$ok/${targets.size} test sitesi açık"
             XrState.set {
                 it.copy(phase = Phase.On, title = if (all) "Erişim açık" else if (ok == 0) "Açık, siteler açılmadı" else "Kısmen açık",
-                    sub = sub, method = method.name, results = targets, active = true)
+                    sub = sub, method = method.name, results = targets, active = true, since = openedAt)
             }
+            saveLine()
             updateNotification(if (all) "DPI açık" else "DPI kısmen açık", "${method.name} · $sub")
         }
 
@@ -475,7 +578,9 @@ class XrVpnService : VpnService() {
 
         private fun pause(ms: Long) {
             val end = now() + ms
+            val awake = power.isInteractive
             while (running && !lineChanged) {
+                if (!awake && power.isInteractive) break // ekran acildi: kullanmadan once kontrol et
                 val left = end - now()
                 if (left <= 0) break
                 synchronized(wake) { wake.wait(minOf(left, 1000)) }
@@ -533,6 +638,10 @@ class XrVpnService : VpnService() {
                 } else false
             } catch (_: Exception) {
                 false
+            }
+
+            override fun realtime() {
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: Exception) {}
             }
 
             override fun log(msg: String) = XrState.log(msg)
@@ -609,12 +718,18 @@ class XrVpnService : VpnService() {
         private val VERIFY_HOSTS = listOf(Prober.CONTROL, "www.cloudflare.com")
         private const val VERIFY_MS = 10_000L
         private const val CHECK_MS = 30_000L
+        /** Ekran kapaliyken yoklama araligi (telefon trafigi tikanirsa [stalled] yine hemen haber verir). */
+        private const val CHECK_IDLE_MS = 300_000L
+        /** Iki kontrol arasinda bu kadar paket geldiyse tunel calisiyor demektir. */
+        private const val BUSY_REPLIES = 40L
+        private const val MAX_HICCUPS = 2
+        private const val LINE_KEY_MS = 600L
         /** Telefon tunele paket yollayip bu sure hic cevap almadiysa siradaki kontrol beklenmez. */
         private const val STALL_MS = 6_000L
         private const val STALL_PACKETS = 8
         /** Bir DNS cevabi + bir TLS el sikismasi en az bu kadar paket eder. */
         private const val MIN_REPLIES = 5L
-        private const val FULL_EVERY = 4
+        private const val FULL_EVERY = 10
         private const val CHANNEL = "status"
         private const val NOTIF_ID = 1
         private const val CHANNEL_ALERT = "alert"
@@ -631,11 +746,13 @@ class XrVpnService : VpnService() {
         }
 
         fun start(ctx: Context) {
+            Prefs(ctx).wantOn = true
             val i = Intent(ctx, XrVpnService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun stop(ctx: Context) {
+            Prefs(ctx).wantOn = false
             ctx.startService(Intent(ctx, XrVpnService::class.java).setAction(ACTION_STOP))
         }
     }

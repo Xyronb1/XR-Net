@@ -1,0 +1,20 @@
+{
+  "windows": [
+    "Program kendini günceller: Güncelle'ye bas, gerisini o yapar",
+    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
+    "Hattaki nokta artık yavaş ve akıcı süzülüyor",
+    "Siyah üstüne beyaz yeni görünüm"
+  ],
+  "linux": [
+    "Program kendini günceller: Güncelle'ye bas ya da xrnet update yaz",
+    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
+    "Güvenlik duvarı kuralları silinirse erişim kendiliğinden toparlanıyor",
+    "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"
+  ],
+  "android": [
+    "Uygulama kendini günceller: Güncelle'ye dokun, gerisini o yapar",
+    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
+    "Gereken izinler ilk açılışta sırayla istenir",
+    "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"
+  ]
+}

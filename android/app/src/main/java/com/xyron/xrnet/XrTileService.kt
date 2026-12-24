@@ -10,6 +10,8 @@ import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -40,7 +42,8 @@ class XrTileService : TileService() {
         Prefs(this).tileAdded = true
         // Panel acikken durum degisirse dugme de degissin; sistem acik panelde yeniden sormaz
         watching?.cancel()
-        watching = MainScope().launch { XrState.state.collect { render() } }
+        // Sayaclar saniyede bir degisir; dugme sadece gorunen durum degisince yenilenir
+        watching = MainScope().launch { XrState.state.map { Triple(it.active, it.phase, it.engaged) }.distinctUntilChanged().collect { render() } }
     }
 
     override fun onStopListening() {

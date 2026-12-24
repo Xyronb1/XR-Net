@@ -35,10 +35,9 @@ import com.xyron.xrnet.Prefs
 import com.xyron.xrnet.XrState
 import com.xyron.xrnet.core.Desync
 
-private val THEMES = listOf("system" to "Sistem", "dark" to "Koyu", "light" to "Açık")
 
 @Composable
-fun SettingsScreen(actions: Actions, theme: String, onTheme: (String) -> Unit) {
+fun SettingsScreen(actions: Actions) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val s by XrState.flow.collectAsState()
@@ -74,9 +73,6 @@ fun SettingsScreen(actions: Actions, theme: String, onTheme: (String) -> Unit) {
         Spacer(Modifier.height(34.dp))
         Targets(prefs)
         Spacer(Modifier.height(34.dp))
-        Text("Görünüm", style = Type.heading, color = C.ink, modifier = Modifier.padding(bottom = 10.dp))
-        Tabs(THEMES.map { it.second }, THEMES.indexOfFirst { it.first == theme }.coerceAtLeast(0), role = Role.RadioButton) { onTheme(THEMES[it].first) }
-        Spacer(Modifier.height(20.dp))
         Text("XR Net ${XrState.version(ctx)}", style = Type.small, color = C.muted)
     }
 }

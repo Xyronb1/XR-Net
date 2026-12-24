@@ -114,7 +114,7 @@ fun SpeedScreen() {
     }
 }
 
-/** Olculen anlik hizin cizgisi: indirme dolu, yukleme akim rengi. Olcek en yuksek degere gore yumusakca buyur. */
+/** Olculen anlik hizin cizgisi: indirme dolu, yukleme gri. Olcek en yuksek degere gore yumusakca buyur. */
 @Composable
 private fun Trace() {
     val c = C
@@ -125,7 +125,7 @@ private fun Trace() {
             val y = size.height * i / 2f
             drawLine(c.line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
         }
-        for ((list, color) in listOf(Speed.up to c.amp, Speed.down to c.ink)) {
+        for ((list, color) in listOf(Speed.up to c.wire, Speed.down to c.ink)) {
             if (list.isEmpty()) continue
             fun p(i: Int) = Offset(size.width * i / (SAMPLES - 1), size.height * (1 - list[i] / top))
             path.rewind()

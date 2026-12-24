@@ -14,8 +14,8 @@ android {
         applicationId = "com.xyron.xrnet"
         minSdk = 21
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.1.0"
+        versionCode = 9
+        versionName = "3.2.0"
         resourceConfigurations += listOf("tr")
     }
 
@@ -82,4 +82,5 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android'deki org.json birim testinde bos gelir
 }

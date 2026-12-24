@@ -14,8 +14,9 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> prefs.wantOn
             else -> false
         }
-        if (!resume) return
         XrState.init(context)
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updater.installed(context)
+        if (!resume) return
         try {
             if (VpnService.prepare(context) == null) XrVpnService.start(context)
         } catch (e: Exception) { // arka plandan baslatma engeli: kullanici uygulamadan acar

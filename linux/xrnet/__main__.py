@@ -3,6 +3,7 @@
   xrnet               arayuzu ac (servis calismiyorsa baslatmayi dener)
   xrnet on | off      erisimi ac / kapat
   xrnet status        durum
+  xrnet update        yeni surum varsa indir ve kur
   xrnet daemon        arka plan servisi (root; systemd/OpenRC bunu calistirir)
   xrnet selftest      kendi kendini test et
 """
@@ -41,6 +42,19 @@ def _write_token(token):
     os.replace(tmp, common.TOKEN_FILE)
 
 
+def _keep_token():
+    """Onceki belirtec: servis yenilenince acik duran arayuz sayfasi yetkisini kaybetmesin. Yoksa yenisi."""
+    for path in (common.TOKEN_FILE, common.TOKEN_FILE + ".eski"):      # .eski: install.sh kenara koyar
+        try:
+            with open(path) as f:
+                token = f.read().strip()
+        except OSError:
+            continue
+        if len(token) == 48 and all(c in "0123456789abcdef" for c in token):
+            return token
+    return secrets.token_hex(24)
+
+
 def _share_token(path):
     """Belirteci kurulumda kaydedilen masaustu kullanicilarina okunur yapar (root:grup 0640 + ACL)."""
     import pwd
@@ -68,7 +82,7 @@ def daemon(args):
     if common.IS_LINUX and os.geteuid() != 0:
         _err("servis root olarak calismali (sudo xrnet daemon)")
         return EXIT_ERR
-    from . import dns, engine, firewall, proxy, server, speedtest
+    from . import dns, engine, firewall, proxy, server, speedtest, updater
     common.ensure_dirs()
     log("XR Net %s servisi başlıyor", VERSION)
     store = common.Store()
@@ -89,15 +103,21 @@ def daemon(args):
         _err("port acilamadi: %s (baska bir XR Net calisiyor olabilir)" % e)
         return EXIT_ERR
     eng = engine.Engine(store, fw, px, fwd)
-    token = secrets.token_hex(24)
-    _write_token(token)
-    app = server.App(store, eng, speedtest.SpeedTest(), token)
+    upd = updater.Updater(store, eng)
+    upd.cleanup()
+    token = _keep_token()
+    app = server.App(store, eng, speedtest.SpeedTest(), token, upd)
     try:
         srv = server.serve(app)
     except OSError as e:
         _err("arayuz portu acilamadi: %s" % e)
         fw.teardown()
         return EXIT_ERR
+    _write_token(token)                # install.sh bu dosyayi gorunce servisin hazir oldugunu anlar
+    try:
+        os.remove(common.TOKEN_FILE + ".eski")
+    except OSError:
+        pass
 
     done = threading.Event()
 
@@ -109,9 +129,11 @@ def daemon(args):
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, shutdown)
 
-    if store.config.get("autostart", True) and not args.no_autostart:
-        log("Açılışta otomatik erişim açık")
-        eng.start(wait_network=True)
+    resume = upd.resume()                       # guncelleme sirasinda erisim acik miydi
+    connect = resume == "on" if resume else store.config.get("autostart", True) and not args.no_autostart
+    if connect:
+        log("Bağlantı kaldığı yerden sürüyor" if resume else "Açılışta otomatik erişim açık")
+    upd.start(connect)
     while not done.wait(1.0):
         pass
     log("Servis kapanıyor")
@@ -271,9 +293,49 @@ def cli_onoff(args):
                 if st["engine"]["state"] in ("on", "error") and not st["engine"]["sub"].endswith("…"):
                     break
         return status(args)
+    except HTTPError as e:
+        _err(_http_message(e))
+        return EXIT_ERR
     except (RuntimeError, URLError, OSError) as e:
         _err(str(e))
         return EXIT_ERR
+
+
+def _http_message(e):
+    try:
+        return json.loads(e.read().decode("utf-8", "replace")).get("error", str(e))
+    except ValueError:
+        return str(e)
+
+
+def update(args):
+    """xrnet update: yeni surume bakar, varsa indirip kurar ve servisin yeni surumle acilmasini bekler."""
+    try:
+        api("/api/update_check", {}, timeout=45)
+        u = api("/api/state?log=999999999")["update"]
+        if not u["version"]:
+            print("XR Net %s guncel." % VERSION)
+            return EXIT_OK
+        print("Yeni surum %s indiriliyor" % u["version"])
+        api("/api/update_install", {})
+        for _ in range(360):
+            time.sleep(0.5)
+            try:
+                st = api("/api/state?log=999999999", wait=False)
+            except (RuntimeError, URLError, OSError):
+                continue                        # servis yenileniyor
+            if st["version"] == u["version"]:
+                print("XR Net %s kuruldu." % st["version"])
+                return EXIT_OK
+            if st["update"]["step"] == "failed":
+                _err(st["update"]["error"])
+                return EXIT_ERR
+        _err("Guncelleme zamaninda bitmedi. Gunluk: %s" % common.LOG_FILE)
+    except HTTPError as e:
+        _err(_http_message(e))
+    except (RuntimeError, URLError, OSError) as e:
+        _err(str(e))
+    return EXIT_ERR
 
 
 def status(args):
@@ -308,11 +370,7 @@ def cloudflare(args):
             api("/api/sysdns", body, timeout=60)
         d = api("/api/state?log=999999999")["sysdns"]
     except HTTPError as e:
-        try:
-            msg = json.loads(e.read().decode("utf-8", "replace")).get("error", str(e))
-        except ValueError:
-            msg = str(e)
-        _err(msg)
+        _err(_http_message(e))
         return EXIT_ERR
     except (RuntimeError, URLError, OSError) as e:
         _err(str(e))
@@ -348,7 +406,7 @@ def cleanup(args):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="xrnet", description="XR Net %s - tek tusla DPI asma ve ag hizlandirma" % VERSION)
     p.add_argument("cmd", nargs="?", default="ui",
-                   choices=["ui", "on", "off", "status", "cloudflare", "daemon", "selftest", "cleanup"],
+                   choices=["ui", "on", "off", "status", "update", "cloudflare", "daemon", "selftest", "cleanup"],
                    help="yapilacak is (varsayilan: ui)")
     p.add_argument("arg", nargs="?", help="cloudflare icin: ac | kapat | durum")
     p.add_argument("--no-autostart", action="store_true", help="daemon: acilista erisimi otomatik acma")
@@ -361,6 +419,8 @@ def main(argv=None):
             return cli_onoff(args)
         if args.cmd == "status":
             return status(args)
+        if args.cmd == "update":
+            return update(args)
         if args.cmd == "cloudflare":
             return cloudflare(args)
         if args.cmd == "cleanup":

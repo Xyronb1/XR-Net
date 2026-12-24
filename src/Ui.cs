@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace XRNet
@@ -13,17 +14,19 @@ namespace XRNet
     /// <summary>Renkler, ölçek ve çizim yardımcıları.</summary>
     internal static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(16, 15, 13);
-        public static readonly Color Card = Color.FromArgb(28, 26, 23);     // yazı kutusu, menü, pencere
-        public static readonly Color CardHi = Color.FromArgb(46, 42, 36);
-        public static readonly Color Line = Color.FromArgb(48, 45, 39);
-        public static readonly Color Text = Color.FromArgb(244, 240, 231);
-        public static readonly Color Muted = Color.FromArgb(172, 165, 150);
-        public static readonly Color Faint = Color.FromArgb(106, 99, 87);
-        // Tek vurgu: hattan geçen akım. Kırmızı sadece kopuk hat, kayıp paket ve hata için.
-        public static readonly Color Amp = Color.FromArgb(230, 179, 76);
-        public static readonly Color Amp2 = Color.FromArgb(201, 143, 43);
-        public static readonly Color OnAmp = Color.FromArgb(27, 20, 4);
+        public static readonly Color Bg = Color.FromArgb(0, 0, 0);
+        public static readonly Color Card = Color.FromArgb(18, 18, 18);     // yazı kutusu, menü, pencere
+        public static readonly Color CardHi = Color.FromArgb(44, 44, 44);
+        public static readonly Color Line = Color.FromArgb(46, 46, 46);
+        public static readonly Color Text = Color.FromArgb(255, 255, 255);
+        public static readonly Color Muted = Color.FromArgb(170, 170, 170);
+        public static readonly Color Faint = Color.FromArgb(110, 110, 110);
+        // Siyah üstüne beyaz; vurgu da beyaz. Kırmızı sadece kopuk hat, kayıp paket ve hata için.
+        public static readonly Color Amp = Color.FromArgb(255, 255, 255);
+        public static readonly Color OnAmp = Color.FromArgb(0, 0, 0);
+        // Hattın kendisi gri kalır ki üstünden geçen beyaz nokta görünsün: Wire akım varken, Idle yokken.
+        public static readonly Color Wire = Color.FromArgb(140, 140, 140);
+        public static readonly Color Idle = Color.FromArgb(74, 74, 74);
         public static readonly Color Red = Color.FromArgb(242, 131, 108);
 
         public static float Scale = 1f;
@@ -134,14 +137,18 @@ namespace XRNet
     }
 
     /// <summary>
-    /// Tek ortak animasyon saati (~60 FPS). Animasyonlar zamana göre (dt) ilerler; kare gecikse de hız sabit kalır.
+    /// Tek ortak animasyon saati. Animasyonlar zamana göre (dt) ilerler; kare gecikse de hız sabit kalır.
+    /// Kareleri zamanlayıcı değil ekranın yenilenmesi başlatır: eşit aralıkla gelirler, hareket titremez (60 Hz'de 60, 165 Hz'de 82 kare).
     /// Sadece animasyon varken çalışır; o sürede zamanlayıcı çözünürlüğü 1 ms'ye çekilir (Windows 10 2004+ sadece bu süreci etkiler).
     /// </summary>
     internal static class Animator
     {
         private static readonly List<IAnimated> Items = new List<IAnimated>();
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
-        private static Timer timer;
+        private const double MinFrame = 0.0075; // hızlı ekranlarda her yenileme değil, bundan sık olmayan ilk yenileme
+        private static Control pump;            // kareleri arayüz iş parçacığına taşır
+        private static volatile bool running, busy;
+        private static volatile int beat;      // her çalışmanın numarası: eski saat iş parçacığı yenisiyle birlikte dönmesin
         private static double last;
         private static bool hiRes;
         /// <summary>Toplam kare sayısı (FPS ölçümü için).</summary>
@@ -159,45 +166,70 @@ namespace XRNet
             catch (Exception) { return true; }
         }
 
+        [DllImport("dwmapi.dll")] private static extern int DwmFlush();
         [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
         [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
         public static void Run(IAnimated a)
         {
             if (!Items.Contains(a)) Items.Add(a);
-            if (timer == null)
-            {
-                timer = new Timer { Interval = 15 };
-                timer.Tick += (s, e) => Tick();
-            }
-            if (timer.Enabled) return;
+            if (running) return;
+            if (pump == null) { pump = new Control(); pump.CreateControl(); }
             last = Clock.Elapsed.TotalSeconds;
             if (!hiRes) { try { timeBeginPeriod(1); hiRes = true; } catch { } }
-            timer.Start();
+            running = true; busy = false;
+            int id = ++beat;
+            new Thread(() => Beat(id)) { IsBackground = true, Name = "xr-kare" }.Start();
         }
 
-        private static void Tick()
+        /// <summary>Ekran her yenilendiğinde, önceki kare bittiyse yeni kare ister.</summary>
+        private static void Beat(int id)
         {
-            double now = Clock.Elapsed.TotalSeconds;
+            double sent = 0;
+            while (running && id == beat)
+            {
+                bool synced;
+                try { synced = DwmFlush() >= 0; }
+                catch (DllNotFoundException) { synced = false; }
+                if (!synced) Thread.Sleep(15); // uzak masaüstü vb.: ekran bilgisi yok
+                double now = Clock.Elapsed.TotalSeconds;
+                if (busy || now - sent < MinFrame) { if (now - sent < 0.001) Thread.Sleep(1); continue; }
+                sent = now;
+                busy = true;
+                try { pump.BeginInvoke((Action<double>)Tick, now); }
+                catch (InvalidOperationException) { running = false; } // pencere kapandı
+            }
+        }
+
+        private static void Tick(double now)
+        {
+            if (!running) return;
             float dt = Enabled ? (float)Math.Min(0.1, Math.Max(0.001, now - last)) : 10f;
             last = now;
             Frames++;
             Step(dt);
+            busy = false;
             if (Items.Count == 0)
             {
-                timer.Stop();
+                running = false;
                 if (hiRes) { try { timeEndPeriod(1); } catch { } hiRes = false; }
             }
         }
 
         private static void Step(float dt)
         {
-            foreach (var a in Items.ToArray())
+            var moved = Items.ToArray();
+            foreach (var a in moved)
             {
                 bool more;
                 try { more = !a.IsDisposed && a.Animate(dt); }
                 catch (ObjectDisposedException) { more = false; }
                 if (!more) Items.Remove(a);
+            }
+            foreach (var a in moved)
+            {
+                var c = a as Control;
+                if (c != null && !c.IsDisposed && c.Visible) c.Update(); // boyamayı kuyruğa bırakma: kare hemen ekrana gitsin
             }
         }
 
@@ -483,7 +515,7 @@ namespace XRNet
             var r = new RectangleF(0, Theme.S(106), Width - 1, Height - Theme.S(112));
             using (var pen = new Pen(Theme.Line))
                 for (int i = 0; i < 3; i++) g.DrawLine(pen, r.X, r.Y + r.Height * i / 2, r.Right, r.Y + r.Height * i / 2);
-            Trace(g, r, up, Theme.Amp);
+            Trace(g, r, up, Theme.Wire);
             Trace(g, r, down, Theme.Text);
         }
 
@@ -500,7 +532,7 @@ namespace XRNet
         }
     }
 
-    /// <summary>Yumuşak köşeli düğme: ana iş altın dolgulu, diğerleri sadece çizgi. Basınca hafifçe çöker.</summary>
+    /// <summary>Yumuşak köşeli düğme: ana iş beyaz dolgulu, diğerleri sadece çizgi. Basınca hafifçe çöker.</summary>
     internal sealed class FlatButton : XControl
     {
         private bool primary;
@@ -536,9 +568,7 @@ namespace XRNet
                     g.DrawPath(pen, p);
                 if (f > 0f)
                 {
-                    int alpha = (int)(255 * f);
-                    var box = RectangleF.Inflate(r, 1, 1);
-                    using (var b = new LinearGradientBrush(box, Color.FromArgb(alpha, Theme.Mix(Theme.Amp, Color.White, h * 0.14f)), Color.FromArgb(alpha, Theme.Mix(Theme.Amp2, Theme.Amp, h * 0.4f)), 90f))
+                    using (var b = new SolidBrush(Color.FromArgb((int)(255 * f), Theme.Mix(Theme.Amp, Theme.Muted, h * 0.3f))))
                         g.FillPath(b, p);
                 }
             }

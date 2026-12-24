@@ -85,6 +85,14 @@ class Base(object):
             self.active = False
             self.known.clear()
 
+    def intact(self):
+        """Kurallar yerinde mi? Baska bir arac (nftables servisi, 'nft flush ruleset') hepsini silmis olabilir."""
+        with self.lock:
+            return not self.active or self._present()
+
+    def _present(self):
+        return True
+
     def _setup(self, dns, list_only, quic):
         pass
 
@@ -113,22 +121,23 @@ class Nft(Base):
         priv = ", ".join(PRIV4 if fam == "ip" else PRIV6)
         typ = "ipv4_addr" if fam == "ip" else "ipv6_addr"
         mark = "meta mark 0x%08x return" % common.MARK
+        ports = ", ".join(map(str, common.WEB_PORTS))
         L = ["table %s xrnet {" % fam, "  set targets { type %s; }" % typ]
         if nat:
             L += ["  chain nat_out {", "    type nat hook output priority -100; policy accept;", "    " + mark]
             if dns:
                 L.append("    udp dport 53 %s daddr != %s redirect to :%d" % (addr, loop, common.DNS_PORT))
             if list_only:
-                L.append("    tcp dport { 80, 443 } %s daddr @targets redirect to :%d" % (addr, common.PROXY_PORT))
+                L.append("    tcp dport { %s } %s daddr @targets redirect to :%d" % (ports, addr, common.PROXY_PORT))
             else:
                 L.append("    %s daddr { %s } return" % (addr, priv))
-                L.append("    tcp dport { 80, 443 } redirect to :%d" % common.PROXY_PORT)
+                L.append("    tcp dport { %s } redirect to :%d" % (ports, common.PROXY_PORT))
             L.append("  }")
         L += ["  chain filter_out {", "    type filter hook output priority 0; policy accept;", "    " + mark,
               "    %s daddr { %s } return" % (addr, priv)]
         if not nat:  # IPv6 NAT yoksa listedeki sitelerin IPv6'sini kapat; uygulama IPv4'e duser
             L.append("    meta l4proto { tcp, udp } %s daddr @targets reject" % addr if list_only
-                     else "    tcp dport { 80, 443 } reject")
+                     else "    tcp dport { %s } reject" % ports)
             if dns:  # IPv6 DNS sorgulari yonlendirilemiyor: kapat ki cozumleyici IPv4'ten (bize) sorsun
                 L.append("    udp dport 53 reject")
         if quic:
@@ -163,6 +172,10 @@ class Nft(Base):
         run(["nft", "flush set ip xrnet targets"])
         run(["nft", "flush set ip6 xrnet targets"])
 
+    def _present(self):
+        code, out = run(["nft", "list", "tables"])
+        return code != 0 or "table ip xrnet" in out     # nft'nin kendisi hata verdiyse kural silinmis sayma
+
     def _teardown(self):
         for fam in ("ip", "ip6", "inet"):
             run(["nft", "delete table %s xrnet" % fam])
@@ -189,6 +202,7 @@ class Iptables(Base):
         loop = "::1/128" if v6 else "127.0.0.0/8"
         priv = PRIV6 if v6 else PRIV4
         mark = ["-m", "mark", "--mark", str(common.MARK), "-j", "RETURN"]
+        ports = ",".join(map(str, common.WEB_PORTS))
         redir = ["-j", "REDIRECT", "--to-ports", str(common.PROXY_PORT)]
         if nat:
             self._ipt(v6, ["-t", "nat", "-N", "XRNET"])
@@ -199,11 +213,11 @@ class Iptables(Base):
             if list_only:
                 self._ipt(v6, ["-t", "nat", "-N", "XRNET_T"])
                 self._ipt(v6, ["-t", "nat", "-A", "XRNET", "-p", "tcp", "-m", "multiport",
-                               "--dports", "80,443", "-j", "XRNET_T"])
+                               "--dports", ports, "-j", "XRNET_T"])
             else:
                 for net in priv:
                     self._ipt(v6, ["-t", "nat", "-A", "XRNET", "-d", net, "-j", "RETURN"])
-                self._ipt(v6, ["-t", "nat", "-A", "XRNET", "-p", "tcp", "-m", "multiport", "--dports", "80,443"] + redir)
+                self._ipt(v6, ["-t", "nat", "-A", "XRNET", "-p", "tcp", "-m", "multiport", "--dports", ports] + redir)
             self._ipt(v6, ["-t", "nat", "-I", "OUTPUT", "1", "-j", "XRNET"])
         self._ipt(v6, ["-N", "XRNET_F"])
         self._ipt(v6, ["-A", "XRNET_F"] + mark)
@@ -213,7 +227,7 @@ class Iptables(Base):
             self._ipt(v6, ["-N", "XRNET_FT"])
             self._ipt(v6, ["-A", "XRNET_F", "-j", "XRNET_FT"])
         elif not nat:
-            self._ipt(v6, ["-A", "XRNET_F", "-p", "tcp", "-m", "multiport", "--dports", "80,443", "-j", "REJECT"])
+            self._ipt(v6, ["-A", "XRNET_F", "-p", "tcp", "-m", "multiport", "--dports", ports, "-j", "REJECT"])
         if not nat and dns:  # IPv6 DNS yonlendirilemiyor: kapat, cozumleyici IPv4 sunucuya (bize) dussun
             self._ipt(v6, ["-A", "XRNET_F", "-p", "udp", "--dport", "53", "-j", "REJECT"])
         if quic and not list_only:
@@ -263,6 +277,10 @@ class Iptables(Base):
         for table, chain in (("nat", "XRNET"), ("nat", "XRNET_T"), ("filter", "XRNET_F"), ("filter", "XRNET_FT")):
             self._ipt(v6, ["-t", table, "-F", chain], check=False)
             self._ipt(v6, ["-t", table, "-X", chain], check=False)
+
+    def _present(self):
+        return (self._ipt(False, ["-t", "nat", "-C", "OUTPUT", "-j", "XRNET"], check=False)
+                and self._ipt(False, ["-C", "OUTPUT", "-j", "XRNET_F"], check=False))
 
     def _teardown(self):
         self._remove(False)

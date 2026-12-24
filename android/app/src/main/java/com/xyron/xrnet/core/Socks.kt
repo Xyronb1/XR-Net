@@ -309,7 +309,7 @@ class SocksServer(
         }
     }
 
-    /** Uygulama ile hedef arasinda veri tasir; 443/80'de ilk istegi yontemle yollar ve gerekirse yeniden dener. */
+    /** Uygulama ile hedef arasinda veri tasir; web portlarinda ilk istegi yontemle yollar ve gerekirse yeniden dener. */
     private fun relay(c: Socket, cin: InputStream, cout: OutputStream, s0: Socket, target: InetSocketAddress) {
         var s = s0
         val done = CountDownLatch(1)
@@ -330,7 +330,7 @@ class SocksServer(
         try {
             val port = target.port
             var upEof = false
-            if (port == 443 || port == 80) {
+            if (port == 80 || port in TLS_PORTS) {
                 val buf = ByteArray(16384)
                 c.soTimeout = FIRST_WAIT
                 var n = try { cin.read(buf) } catch (_: SocketTimeoutException) { 0 }
@@ -345,7 +345,7 @@ class SocksServer(
                     upEof = true
                 } else {
                     var d = buf.copyOf(n)
-                    val tls = port == 443 && Ip.u8(d, 0) == 0x16
+                    val tls = port != 80 && Ip.u8(d, 0) == 0x16
                     if (tls) {
                         // ClientHello birden cok parcada gelebilir: kayit tamamlanana kadar topla
                         c.soTimeout = 3_000
@@ -752,6 +752,11 @@ class SocksServer(
         private const val CONNECT_TIMEOUT = 20_000
         private const val FIRST_WAIT = 2_000
         private const val HALF_CLOSE_TIMEOUT = 120_000L
+        /**
+         * Discord'un ses sunuculari 443 disindaki TLS portlarini da kullanir; saglayici engelli adi orada da kesiyor ve
+         * arama "RTC baglaniyor"da takiliyordu.
+         */
+        private val TLS_PORTS = setOf(443, 2053, 2083, 2087, 2096, 8443)
         private const val UDP_IDLE = 180_000
         private const val UDP_BUFFER = 4 * 1024 * 1024
         private const val UDP_BURST = 64

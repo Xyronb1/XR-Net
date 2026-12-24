@@ -49,7 +49,8 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 - **Kayıp vermez, veriyorsa gösterir.** Pencerede son bir dakikanın gerçek gecikmesi ve paket kaybı durur. Bağlantı geciktiğinde çalışan bağlantı kesilmez, yedek yöntem onunla yarışır.
 - **Kendini toparlar.** Açıkken bağlantıyı düzenli kontrol eder. İnternet gidip gelirse, bilgisayar uykudan dönerse ya da DNS takılırsa kendiliğinden düzeltir; Wi-Fi geç bağlansa bile gelince otomatik açılır.
 - **Roblox görselleri yüklenir.** Oyun simgeleri ve avatarlar (`rbxcdn.com`), bazı DNS sunucuları bu adı eksik çözdüğü için boş kalabiliyordu; XR Net eksik cevap veren sunucuyu kullanmaz.
-- **Kolay güncellenir.** Windows'ta yeni `XRNet.exe`'yi açman yeter: arkada çalışan eski sürüm kapanır, yenisi yerine geçer ve bağlantı sürer.
+- **Discord sesli sohbeti takılmaz.** Bazı sağlayıcılar engelli adı 443 dışındaki bağlantı noktalarında da kesiyor ve arama "RTC bağlanıyor"da kalabiliyordu; XR Net o noktaları da kapsar.
+- **Kendini günceller.** Yeni sürüm çıkınca haber verir; **Güncelle**'ye basınca indirir, imzasını doğrular, kurar ve bağlantıyı kaldığı yerden sürdürür.
 - **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
 - **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
 - **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.
@@ -68,6 +69,9 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 <tr>
 <td width="50%"><img src="assets/readme/windows-gelismis.png" alt="Windows: gelişmiş ayarlar" /><p align="center"><sub><b>Ayarlar</b>: otomatik, profil seçimi ya da özel parametre</sub></p></td>
 <td width="50%"><img src="assets/readme/windows-kapali.png" alt="Windows: kapalı" /><p align="center"><sub>Kapalıyken şalter açık durur</sub></p></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/readme/windows-guncelleme.png" alt="Windows: güncelleme ekranı" width="50%" /><p align="center"><sub>Yeni sürüm uyarısı: <b>Güncelle</b> ya da <b>Daha sonra</b></sub></p></td>
 </tr>
 </table>
 
@@ -108,7 +112,7 @@ XR Net bu ilk paketi filtrenin okuyamayacağı şekilde gönderir: paketi site a
 
 1. Son çalışan profil hemen açılır (ilk açılışta en sık çalışan **TR Standart + DNS**).
 2. Engelli test sitelerine (`discord.com`, `roblox.com`) aynı anda gerçek şifreli bağlantı denenir; test en fazla 2,5 saniye sürer.
-3. Siteler açıldıysa profil kaydedilir. Açılmadıysa sıradaki profil denenir (Windows'ta 14, Linux'ta 12 profil).
+3. Siteler açıldıysa profil kaydedilir. Açılmadıysa sıradaki profil denenir (Windows'ta 14, Linux'ta 13 profil).
 4. XR Net arka planda çalışmaya devam eder ve bir sonraki açılışta doğrudan çalışan profille başlar.
 
 ### İçeride ne var?
@@ -222,6 +226,7 @@ Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi)
 1. Bağlantıyı telefonun tarayıcısında aç; `XRNet.apk` iner.
 2. İnen dosyaya dokun. "Bilinmeyen uygulamalar" uyarısı çıkarsa **Ayarlar**'a gir, tarayıcın için **Bu kaynaktan izin ver**'i aç ve geri dön.
 3. **Yükle**'ye dokun, sonra XR Net'i aç.
+4. İlk açılışta gereken izinler arka arkaya sorulur: bildirim (Android 13+), VPN, pil kısıtlaması ve kendini güncelleyebilmesi için uygulama yükleme izni. Vermediğin izin bir sonraki açılışta yeniden sorulur.
 
 Android 5.0 ve üstü telefon ve tabletlerde çalışır; root gerekmez. Android sürümü iki şeyi yapar: **engelli sitelere erişim** ve **hız testi**. Bilgisayar sürümlerindeki hızlandırma ayarları Android'de yoktur, çünkü Android bu ayarlara uygulamaların dokunmasına izin vermez.
 
@@ -243,6 +248,20 @@ curl -fLO https://github.com/Xyronb1/XR-Net/releases/latest/download/XRNet.apk &
 ```
 
 </details>
+
+<br />
+
+## ✦ Güncelleme
+
+XR Net açılışta ve çalışırken saatte bir yeni sürüme bakar. Yeni sürüm varsa ekranda uyarı, üstte de **Güncelleme var** düğmesi çıkar. **Güncelle**'ye basınca gerisini program yapar: GitHub'daki en son sürümü arka planda indirir, doğrular, kurar ve bağlantıyı geri açar. İndirme sürerken düğmede yüzdesi yazar.
+
+- **Ertelemek:** Yayınlanan ilk üç güncelleme **Daha sonra** ile geçilebilir. Dördüncüsü çıktığı an zorunludur: güncellenene kadar erişim açılmaz. GitHub'a ulaşılamıyorsa program normal çalışır, kimse internetsiz kalmaz.
+- **Windows:** Yeni sürüm eskisinin yerine geçer, yönetici izni yeniden sorulmaz.
+- **Linux:** Arayüzden ya da `xrnet update` ile. Yeni sürüm açılmazsa eskisi kendiliğinden geri gelir.
+- **Android:** Android 12 ve üstünde kurulum onay sormadan yapılmak üzere tasarlandı; telefon yine de sorarsa **Güncelle**'ye dokunman yeter. Android 11 ve altında sistemin tek onay penceresi her zaman çıkar, uygulamalar bunu atlayamaz.
+- **Güvenlik:** Sürüm bilgisi RSA ile imzalıdır. İmzası ya da SHA-256 özeti tutmayan hiçbir dosya çalıştırılmaz.
+
+1.3.2 (Android'de 3.1.0) ve öncesinde bu özellik yoktur; o sürümlerden bir kez elle geçmen gerekir.
 
 <br />
 
@@ -270,6 +289,7 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | `xrnet on` | Erişimi açar, uygun profili bulur |
 | `xrnet off` | Erişimi kapatır |
 | `xrnet status` | Durumu, profili ve test sitelerini gösterir |
+| `xrnet update` | Yeni sürüm varsa indirir ve kurar |
 | `xrnet cloudflare ac` | Sistemin DNS'ini Cloudflare'e (1.1.1.1 / 1.0.0.1) çevirir; `kapat` eski haline döndürür, `durum` gösterir |
 | `xrnet selftest` | Kendi kendini test eder (internete çıkmadan) |
 | `xrnet selftest --live` | Profilleri gerçek bağlantıyla dener ve sonuçları listeler |
@@ -287,7 +307,6 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
 | Başka siteler de denensin | **Ayarlar → Sende açılmayan siteler** kutusuna yaz (virgülle ayır) |
 | Yöntemi elle seç | **Ayarlar → Yöntem**: **Otomatik seç** kapatılınca liste açılır; varsayılan otomatik çalışanı kendisi bulur |
-| Koyu / açık tema | **Görünüm**: Sistem, Koyu ya da Açık |
 | Hızını ölç | **Hız** sekmesi → **Hızı ölç** (gecikme, dalgalanma, indirme, yükleme) |
 | Ne olduğunu gör | **Günlük** sekmesi |
 
@@ -406,10 +425,11 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 ## ✦ Güvenlik ve gizlilik
 
 - **Veri toplanmaz.** XR Net hesap istemez, kullanım istatistiği göndermez, reklam içermez.
-- **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için OpenDNS, Quad9 ya da Yandex DNS, pencere açıkken gecikme ölçümü için `1.1.1.1` ve `8.8.8.8` adreslerine ping, sağlayıcı adını göstermek için `ip-api.com` ve yalnızca sen başlatırsan hız testi için Cloudflare.
+- **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için OpenDNS, Quad9 ya da Yandex DNS, pencere açıkken gecikme ölçümü için `1.1.1.1` ve `8.8.8.8` adreslerine ping, sağlayıcı adını göstermek için `ip-api.com` yeni sürüm kontrolü ve indirmesi için GitHub ve yalnızca sen başlatırsan hız testi için Cloudflare.
 - **Linux arayüzü** sadece `127.0.0.1` adresinden açılır; her istek kurulumda oluşturulan erişim anahtarıyla doğrulanır ve yabancı adreslerden gelen istekler reddedilir.
 - **Windows'ta** GoodbyeDPI dosyaları, yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
-- **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu, bildirim, arka planda çalışma (pil kısıtlaması) ve telefon açılınca başlama izinlerini kullanır; son ikisi isteğe bağlıdır.
+- **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu, bildirim, arka planda çalışma (pil kısıtlaması), kendini güncelleme (uygulama yükleme) ve telefon açılınca başlama izinlerini kullanır.
+- **İmzalı güncelleme:** Program yalnızca geliştiricinin özel anahtarıyla imzalanmış sürüm bilgisini kabul eder; anahtar bu depoda değildir.
 - **İndirme doğrulaması:** PowerShell kurulum komutu, indirdiği dosyanın SHA-256 özetini sürüm sayfasındaki değerle karşılaştırır; tutmazsa dosyayı çalıştırmaz.
 
 > [!WARNING]
@@ -529,6 +549,19 @@ Anlatım görselleri `tools/readme-art` klasöründeki HTML dosyalarından üret
 
 ```bash
 python tools/readme-art/render.py
+```
+
+</details>
+
+<details>
+<summary><b>Yayın hazırlama</b></summary>
+
+<br />
+
+`tools/yayinla.ps1` derlenmiş üç dosyadan `update.json`, imzası ve `SHA256SUMS.txt`'yi üretir; `-Publish` ile GitHub sürümünü de açar. Sürüm notları `tools/surum-notlari.json` dosyasından gelir, imza anahtarı repoda değildir.
+
+```powershell
+.\tools\yayinla.ps1 -Tag v1.5.0
 ```
 
 </details>

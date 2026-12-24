@@ -21,7 +21,7 @@ namespace XRNet
     {
         public const string AppName = "XR Net";
         public const string ExeName = "XRNet.exe";
-        public const string Version = "1.3.2";
+        public const string Version = "1.4.0";
 
         public static string DataDir
         {
@@ -32,9 +32,11 @@ namespace XRNet
         /// <summary>Testlerde günlüğü başka dosyaya yönlendirmek için.</summary>
         public static string LogOverride;
         public static string LogFile { get { return LogOverride ?? Path.Combine(DataDir, "log.txt"); } }
+        /// <summary>Testlerde Program Files yerine kullanılacak klasör.</summary>
+        internal static string InstallOverride;
         public static string InstallDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName); }
+            get { return InstallOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName); }
         }
         public static string InstalledExe { get { return Path.Combine(InstallDir, ExeName); } }
 

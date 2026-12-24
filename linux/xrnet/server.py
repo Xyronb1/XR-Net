@@ -13,6 +13,7 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
 from . import VERSION, common, desync, dns, linemon, service, sysdns, tweaks
+from . import updater as update
 from .common import log
 
 WEB_DIR = os.path.join(common.APP_DIR, "web")
@@ -33,8 +34,9 @@ class ThreadingServer(ThreadingMixIn, HTTPServer):
 class App(object):
     """API'nin ihtiyac duydugu her sey."""
 
-    def __init__(self, store, engine, speed, token):
+    def __init__(self, store, engine, speed, token, updater=None):
         self.store, self.engine, self.speed, self.token = store, engine, speed, token
+        self.updater = updater or update.Updater(store, engine)
         self.line = linemon.LineMonitor()
         self._tw_cache = (0, None)
         self._pin_cache = (0, None)
@@ -75,7 +77,7 @@ class App(object):
         with self.store.lock:
             cfg = json.loads(json.dumps(self.store.config))
         return {"version": VERSION, "engine": self.engine.snapshot(), "speed": self.speed.snapshot(),
-                "line": self.line.snapshot(),
+                "line": self.line.snapshot(), "update": self.updater.snapshot(),
                 "tweaks": self.tweak_status(), "sysdns": self.sysdns_status(), "config": cfg, "pinned": self.pinned(),
                 "profiles": [{"id": p[0], "name": p[1], "desc": desync.describe(p[2]), "dns": p[3]}
                              for p in desync.PROFILES],
@@ -86,7 +88,15 @@ class App(object):
     # ------------------------------------------------ eylemler
 
     def act(self, name, body):
-        if name == "toggle":
+        if self.updater.locked and name in ("toggle", "start"):
+            return 409, {"error": "Bu güncelleme zorunlu, önce güncelle (xrnet update)"}
+        if name == "update_check":
+            if not self.updater.check():
+                return 502, {"error": "GitHub'a ulaşılamadı"}
+        elif name == "update_install":
+            if not self.updater.install():
+                return 409, {"error": "Kurulacak güncelleme yok"}
+        elif name == "toggle":
             self.engine.toggle()
         elif name == "start":
             self.engine.start()

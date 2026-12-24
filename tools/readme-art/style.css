@@ -1,15 +1,15 @@
 /* README gorselleri icin ortak stil (uygulamanin renkleri). */
 :root {
-  --bg: #100f0d;
-  --card: #1a1815;
-  --card2: #24211c;
-  --line: #2c2924;
-  --text: #f4f0e7;
-  --muted: #aca596;
-  --ok: #e6b34c;
-  --ok2: #e6b34c;
+  --bg: #000;
+  --card: #121212;
+  --card2: #1c1c1c;
+  --line: #2e2e2e;
+  --text: #fff;
+  --muted: #aaa;
+  --ok: #fff;
+  --ok2: #fff;
   --bad: #f2836c;
-  --warn: #c98f2b;
+  --warn: #aaa;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--bg); }
@@ -32,8 +32,8 @@ h1 .grad, .grad { color: var(--ok); }
   text-transform: uppercase; padding: 4px 10px; border-radius: 999px;
 }
 .tag.bad { color: var(--bad); background: rgba(242, 131, 108, .12); }
-.tag.ok { color: var(--ok); background: rgba(230, 179, 76, .12); }
-.tag.info { color: var(--ok2); background: rgba(230, 179, 76, .12); }
+.tag.ok { color: var(--ok); background: rgba(255, 255, 255, .12); }
+.tag.info { color: var(--ok2); background: rgba(255, 255, 255, .12); }
 .mono { font-family: "Cascadia Mono", Consolas, monospace; }
 .muted { color: var(--muted); }
 svg.ic { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.8;

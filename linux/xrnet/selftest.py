@@ -104,6 +104,19 @@ def offline():
         recs, exact = records(got)
         check(exact and b"".join(recs) == hello[5:], "Profil veri butunlugu: " + pname)
 
+    class Wire(object):
+        def __init__(self):
+            self.sent = []
+
+        def setsockopt(self, *args):
+            pass
+
+        def sendall(self, data):
+            self.sent.append(bytes(data))
+    wire = Wire()
+    desync.send_tls(wire, hello, desync.find_profile("tr-rec")[2])
+    check(len(wire.sent) == 1 and len(records(wire.sent[0])[0]) == 2, "tr-rec: kayit bolundu, tek parcada gitti")
+
     req = b"GET /x HTTP/1.1\r\nHost: discord.com\r\nAccept: */*\r\n\r\n"
     got = through_pair(lambda s: desync.send_http(s, req, {"host_case": True, "host_mix": True, "http_split": True}))
     check(b"hoSt:" in got and got.lower() == req.lower() and b"discord.com" not in got,
@@ -137,7 +150,7 @@ def offline():
           and "meta mark 0x%08x return" % common.MARK in t and "udp dport 443 ip daddr @targets reject" in t,
           "nftables kurallari (liste modu)")
     t = nft._table("ip6", False, False, True)
-    check("redirect to :%d" % common.DNS_PORT not in t and "tcp dport { 80, 443 } redirect" in t and "fc00::/7" in t,
+    check("redirect to :%d" % common.DNS_PORT not in t and "tcp dport { 80, 443, 2053, 2083, 2087, 2096, 8443 } redirect" in t and "fc00::/7" in t,
           "nftables kurallari (tum siteler, IPv6)")
     t = nft._table("ip6", True, True, True, nat=False)
     check("nat_out" not in t and "@targets reject" in t and "udp dport 53 reject" in t, "IPv6 NAT yoksa engelleme kurali")
@@ -153,6 +166,7 @@ def offline():
     tweak_test()
     sysdns_test()
     api_test()
+    update_test()
 
 
 def _udp_dns(reply):
@@ -457,6 +471,12 @@ def watch_test():
         n = len(runs)
         time.sleep(1.0)
         check(len(runs) == n, "Her sey yolundayken bekci dokunmadi")
+        eng.fw._present = lambda: len(runs) > n         # baska program kurallari sildi; yeniden kurulunca yerinde
+        check(wait(lambda: len(runs) == n + 1) and eng.state == "on", "Silinen guvenlik duvari kurallari yeniden kuruldu")
+        time.sleep(0.6)
+        check(len(runs) == n + 1, "Kurallar bir kez kuruldu")
+        eng.fw._present = lambda: True
+        n = len(runs)
         net["line"] = False
         check(wait(lambda: eng.status == "İnternet kesildi"), "Kesinti fark edildi")
         net["line"] = True
@@ -602,6 +622,183 @@ def api_test():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def _test_key(bits=1024):
+    """Deneme icin kucuk bir RSA anahtari: (n, d)."""
+    import random
+
+    def prime(size):
+        while True:
+            p = random.getrandbits(size) | (3 << size - 2) | 1
+            if p % 65537 != 1 and all(pow(a, p - 1, p) == 1 for a in (2, 3, 5, 7, 11, 13)):
+                return p
+    p, q = prime(bits // 2), prime(bits // 2)
+    return p * q, pow(65537, -1, (p - 1) * (q - 1)) if sys.version_info >= (3, 8) else _inverse(65537, (p - 1) * (q - 1))
+
+
+def _inverse(a, m):
+    old, r, x, y = a, m, 1, 0
+    while r:
+        q = old // r
+        old, r, x, y = r, old - q * r, y, x - q * y
+    return x % m
+
+
+def update_test():
+    """Guncelleyici: yerel sunucudan deneme anahtariyla imzali yayin; bozuk imza, yanlis ozet, yarim indirme, erteleme sayaci."""
+    import base64
+    import hashlib
+    import io
+    import tarfile
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from . import VERSION, engine, server, speedtest, updater
+
+    n, d = _test_key()
+    size = (n.bit_length() + 7) // 8
+    modulus = base64.b64encode(n.to_bytes(size, "big")).decode()
+    files, cut = {}, [0]
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_GET(self):
+            body = files.get(self.path)
+            self.send_response(200 if body is not None else 404)
+            body = body or b""
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if cut[0] and len(body) > 5000:
+                cut[0] -= 1
+                body = body[:4000]
+            self.wfile.write(body)
+
+    def package(names):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for name in names:
+                info = tarfile.TarInfo(name)
+                data = os.urandom(6000)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    def publish(version, promised, served=None, history=None):
+        raw = json.dumps({"format": 1, "tag": "v" + version, "platforms": {"linux": {
+            "version": version, "file": "xrnet-linux.tar.gz", "size": len(promised),
+            "sha256": hashlib.sha256(promised).hexdigest(), "notes": ["deneme"], "history": history or [version]}}}).encode()
+        tail = b"\x00" + updater.SHA256_PREFIX + hashlib.sha256(raw).digest()
+        m = int.from_bytes(b"\x00\x01" + b"\xff" * (size - 2 - len(tail)) + tail, "big")
+        files["/latest/download/update.json"] = raw
+        files["/latest/download/update.json.sig"] = base64.b64encode(pow(m, d, n).to_bytes(size, "big"))
+        files["/download/v%s/xrnet-linux.tar.gz" % version] = promised if served is None else served
+
+    def refused(fn):
+        try:
+            fn()
+        except (updater.UpdateError, OSError):
+            return True
+        return False
+
+    web = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d/" % web.server_port
+    store = common.Store()
+    eng = engine.Engine(store, firewall.Null(), None, None)
+    started, launched = [], []
+    eng.start = lambda wait_network=False: started.append(1)
+    make = lambda **kw: updater.Updater(store, eng, base, kw.get("modulus", modulus), launched.append)
+    good = package(["xrnet-linux/install.sh", "xrnet-linux/xrnet/__init__.py"])
+    sleep, updater.time.sleep = time.sleep, lambda s: sleep(0.01)
+    try:
+        u = make()
+        check(not u.check(3) and u.found is None, "Yayin yokken guncelleyici sorun cikarmiyor")
+        publish("99.0.0", good)
+        check(u.check(3) and u.snapshot()["version"] == "99.0.0", "Yeni surum bulundu")
+        check(os.path.isfile(os.path.join(u.unpack(u.download(u.found)), "install.sh")) and u.progress == 1, "Indi, ozeti tuttu, acildi")
+        cut[0] = 1
+        check(os.path.getsize(u.download(u.found)) == len(good), "Yarida kesilen indirme yeniden denendi")
+        cut[0] = 99
+        check(refused(lambda: u.download(u.found)), "Hep yarim gelen dosya kabul edilmedi")
+        cut[0] = 0
+        publish("99.0.0", good, bytes(len(good)))
+        check(refused(lambda: u.download(u.found)), "Ozeti tutmayan dosya reddedildi")
+        for bad in ("../disari", "xrnet-linux/../../disari", "/etc/disari"):
+            publish("99.0.0", package(["xrnet-linux/install.sh", bad]))
+            u.check(3)
+            check(refused(lambda: u.unpack(u.download(u.found))), "Klasor disina cikan paket reddedildi (%s)" % bad)
+        publish(VERSION, good)
+        check(u.check(3) and u.found is None, "Ayni surum icin uyarmiyor")
+        publish("0.9.0", good)
+        check(u.check(3) and u.found is None, "Eski surume dondurmuyor")
+        publish("99.0.0", good)
+        files["/latest/download/update.json"] = files["/latest/download/update.json"].replace(b"99.0.0", b"99.0.1")
+        check(not u.check(3) and u.found is None, "Degistirilmis bilgi reddedildi")
+        publish("99.0.0", good)
+        check(not make(modulus=None).check(3), "Gercek anahtar deneme imzasini kabul etmiyor")
+        files["/latest/download/update.json.sig"] = b"bozuk"
+        check(not u.check(3), "Bozuk imza reddedildi")
+
+        for late in (1, 2, 3):
+            publish("%d.0.0" % (90 + late), good, history=["%d.0.0" % (91 + i) for i in range(late)])
+            check(u.check(3) and not u.locked and u.snapshot()["left"] == 3 - late, "%d. guncelleme ertelenebilir" % late)
+        app = server.App(store, eng, speedtest.SpeedTest(), "x", u)
+        eng.state = "on"
+        four = ["91.0.0", "92.0.0", "93.0.0", "94.0.0"]
+        publish("94.0.0", good, history=[VERSION, "0.9.0"] + four + four)
+        check(u.check(3) and u.locked and eng.state == "off" and app.act("toggle", {})[0] == 409 and not started,
+              "4. guncelleme ciktigi an kilitledi, erisim acilmiyor")
+        check(u.install(), "Kilitliyken guncelleme basladi")
+        for _ in range(300):
+            if u.step == updater.FAILED:
+                break
+            sleep(0.01)
+        check(launched and store.get_state("resume") is None and u.step == updater.FAILED, "Kurulum geri donmezse hata gosteriliyor")
+        check(u.check(3) and u.locked and u.step == updater.FAILED and u.error and not started, "Kurulamayinca kilit suruyor, hata gorunuyor")
+        late = make()
+        late._loop = lambda connect: started.append(connect)
+        late.start(True)
+        sleep(0.05)
+        check(started == [True], "Zorunluysa bir dahaki acilista once guncellemeye bakiliyor")
+        del started[:]
+        publish("95.0.0", good, history=four + ["95.0.0"])
+        u.launch = lambda root: launched.append(u.found["version"])
+        u.install()
+        for _ in range(300):
+            if u.step == updater.FAILED:
+                break
+            sleep(0.01)
+        check(launched[-1] == "95.0.0", "Guncelle deyince o an en son surum indiriliyor")
+        publish(VERSION, good)
+        check(u.check(3) and not u.locked and started == [1] and store.get_state("upd_must") is None,
+              "Zorunlu surum yayindan kalkinca kilit acildi, erisim geri geldi")
+        del started[:]
+        publish("94.0.0", good, history=four)
+        eng.state = "on"
+        u.check(3)
+        publish(VERSION, good)
+        u.install()
+        for _ in range(300):
+            if u.step == updater.NONE:
+                break
+            sleep(0.01)
+        sleep(0.05)
+        check(not u.locked and u.step == updater.NONE and started == [1], "Guncelle'ye basinca surum yayindan kalkmis: kilit acildi")
+        store.set_state("resume", "on")
+        store.set_state("resume_to", "99.0.0")
+        back = make()
+        check(back.resume() == "on" and back.step == updater.FAILED and store.get_state("resume") is None, "Eski surum geri geldiyse hata gosteriliyor")
+        store.set_state("resume", "off")
+        store.set_state("resume_to", VERSION)
+        done = make()
+        check(done.resume() == "off" and done.step == updater.NONE, "Basarili guncellemeden sonra hata yok")
+    finally:
+        updater.time.sleep = sleep
+        web.shutdown()
+        web.server_close()
+        for k in ("upd_must", "resume", "resume_to"):
+            store.set_state(k, None)
 
 
 def live():

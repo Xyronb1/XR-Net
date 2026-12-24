@@ -15,14 +15,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.xyron.xrnet.Line
 import com.xyron.xrnet.Phase
+import kotlinx.coroutines.channels.Channel
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -33,7 +36,8 @@ import kotlin.math.sin
 
 /**
  * Salterin hareketi. Kol gercek bir yayla kapanir, kontaga degince seker; degdigi an akim iki yana yurur.
- * Hattan gecen her nokta gercek bir pingdir: gider, cevabi doner; cevap gelmezse yolda soner.
+ * Hattan gecen her nokta gercek bir pingdir: gider, cevabi doner; cevap gelmezse yolda soner. Goz yormasin diye
+ * hatta tek nokta suzulur; o yoldayken gelen pingler alttaki cubuklarda gorunur.
  */
 private class Lever(phase: Phase) {
     class Dot(val lost: Boolean) { var at = 0f }
@@ -45,7 +49,10 @@ private class Lever(phase: Phase) {
     /** Akimin hatta yurudugu oran, 0..1. */
     var current = if (phase == Phase.On) 1f else 0f
         private set
-    val dots = ArrayList<Dot>()
+    var dot: Dot? = null
+        private set
+    /** Nokta yoldayken kaybolan paket: siradaki nokta onu gosterir. */
+    private var lostWaiting = false
     private var speed = 0f
     private var touched = phase == Phase.On
     private var clock = 0f
@@ -56,7 +63,10 @@ private class Lever(phase: Phase) {
         if (still) { angle = rest(next); speed = 0f; touched = next == Phase.On; current = if (touched) 1f else 0f }
     }
 
-    fun send(lost: Boolean) { if (phase == Phase.On && current == 1f) dots.add(Dot(lost)) }
+    fun send(lost: Boolean) {
+        if (phase != Phase.On || current < 1f) return
+        if (dot == null) dot = Dot(lost) else lostWaiting = lostWaiting || lost
+    }
 
     /** Bir kare ilerletir; hareket surmuyorsa false. */
     fun step(dt: Float): Boolean {
@@ -78,14 +88,19 @@ private class Lever(phase: Phase) {
         }
         val live = phase == Phase.On && touched
         current = if (live) min(1f, current + dt / 0.75f) else max(0f, current - dt / 0.3f)
-        val it = dots.iterator()
-        while (it.hasNext()) { val d = it.next(); d.at += dt / 0.62f; if (d.at >= if (d.lost) 1f else 2f) it.remove() }
+        if (!live) { dot = null; lostWaiting = false }
+        dot?.let {
+            it.at += dt / GLIDE
+            if (it.at >= if (it.lost) 1f else 2f) { dot = if (lostWaiting) Dot(true) else null; lostWaiting = false }
+        }
         return phase == Phase.Working || abs(speed) > 0.01f || abs(angle - max(0f, goal)) > 0.004f ||
-            (if (live) current < 1f else current > 0f) || dots.isNotEmpty()
+            (if (live) current < 1f else current > 0f) || dot != null
     }
 
     companion object {
         const val OPEN = 0.56f
+        /** Noktanin hatti bir uctan oburune gecme suresi (sn). */
+        const val GLIDE = 2.4f
         fun rest(p: Phase) = when (p) { Phase.On -> 0f; Phase.Working -> 0.3f; else -> OPEN }
     }
 }
@@ -98,18 +113,25 @@ fun Hat(phase: Phase, cut: Boolean, line: Line, modifier: Modifier = Modifier) {
     var frame by remember { mutableIntStateOf(0) }
     val c = C
     val seen = remember { longArrayOf(line.seq) }
+    val wake = remember { Channel<Unit>(Channel.CONFLATED) }
     LaunchedEffect(phase, cut, line.seq) {
         lever.go(phase, still)
         if (line.seq != seen[0]) { seen[0] = line.seq; if (!still && !cut) lever.send(line.samples.lastOrNull() == null) }
         frame++
+        wake.trySend(Unit)
+    }
+    // Tek dongu: her pingde bastan kurulsaydi saniyede bir kare atlar, nokta takilirdi
+    LaunchedEffect(still) {
         if (still) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        do {
-            val now = withFrameNanos { it }
-            val more = lever.step(min(0.05f, (now - last) / 1e9f))
-            last = now
-            frame++
-        } while (more)
+        for (ignored in wake) {
+            var last = withFrameNanos { it }
+            do {
+                val now = withFrameNanos { it }
+                val more = lever.step(min(0.05f, (now - last) / 1e9f))
+                last = now
+                frame++
+            } while (more)
+        }
     }
     Canvas(modifier) {
         frame // her karede yeniden ciz
@@ -120,16 +142,16 @@ fun Hat(phase: Phase, cut: Boolean, line: Line, modifier: Modifier = Modifier) {
         val w = 5.dp.toPx()
         val e = 1 - (1 - lever.current).pow(3)
         val on = lever.current > 0f
-        val off = if (phase == Phase.Error || cut) c.bad else c.faint
+        val off = if (phase == Phase.Error || cut) c.bad else c.idle
         fun seg(x0: Float, x1: Float, color: Color, dashed: Boolean = false) = drawLine(
             color, Offset(x0, y), Offset(x1, y), w, StrokeCap.Round,
             if (dashed) PathEffect.dashPathEffect(floatArrayOf(2f, w * 3)) else null,
         )
-        seg(-w * 2, a, c.faint)
+        seg(-w * 2, a, c.idle)
         seg(b, size.width + w * 2, off, cut)
         if (on) {
-            seg(a - (a + w * 2) * e, a, c.amp)
-            if (!cut) seg(b, b + (size.width + w * 2 - b) * e, c.amp)
+            seg(a - (a + w * 2) * e, a, c.wire)
+            if (!cut) seg(b, b + (size.width + w * 2 - b) * e, c.wire)
         }
         val arm = if (on) c.amp else c.ink
         drawLine(arm, Offset(a, y), Offset(a + cos(lever.angle) * gap, y - sin(lever.angle) * gap), w + 3.dp.toPx(), StrokeCap.Round)
@@ -137,14 +159,26 @@ fun Hat(phase: Phase, cut: Boolean, line: Line, modifier: Modifier = Modifier) {
             drawCircle(c.bg, 10.dp.toPx(), Offset(x, y))
             drawCircle(color, 10.dp.toPx(), Offset(x, y), style = Stroke(w))
         }
-        for (d in lever.dots) {
-            val back = d.at > 1
-            val q = if (back) 2 - d.at else d.at
-            val x = -w * 2 + (size.width + w * 4) * (q * q * (3 - 2 * q))
-            val alpha = if (d.lost) max(0f, 1 - d.at) else if (back) 0.55f else 1f
-            drawCircle(if (d.lost && d.at > 0.45f) c.bad else c.ink, 5.5.dp.toPx(), Offset(x, y), alpha)
-        }
+        lever.dot?.let { drawDot(it, y, w, c) }
     }
+}
+
+private fun ease(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+
+/** Nokta ve arkasinda hat boyunca sonen izi. Uclarda yavasca belirir ve kaybolur. */
+private fun DrawScope.drawDot(d: Lever.Dot, y: Float, w: Float, c: Palette) {
+    val back = d.at > 1
+    val q = if (back) 2 - d.at else d.at
+    val x = size.width * (0.6f * q + 0.4f * ease(q))
+    val alpha = ease(min(x, size.width - x) / (size.width * 0.12f)) * if (d.lost) max(0f, 1 - d.at * d.at) else if (back) 0.5f else 0.9f
+    val color = if (d.lost) lerp(c.ink, c.bad, ((d.at - 0.3f) / 0.25f).coerceIn(0f, 1f)) else c.ink
+    val tail = 56.dp.toPx() * if (back) 1 else -1
+    drawRect(
+        Brush.horizontalGradient(if (back) listOf(color, color.copy(alpha = 0f)) else listOf(color.copy(alpha = 0f), color), min(x, x + tail), max(x, x + tail)),
+        Offset(min(x, x + tail), y - w / 2), Size(abs(tail), w), alpha * 0.5f,
+    )
+    drawCircle(c.bg, 7.5.dp.toPx(), Offset(x, y), alpha) // siyah halka: beyaz kolun ustunde de secilsin
+    drawCircle(color, 5.dp.toPx(), Offset(x, y), alpha)
 }
 
 /** Son bir dakikanin pingleri: her cubuk bir paket, kirmizi cizgi kaybolan paket. */

@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
@@ -57,17 +56,16 @@ import androidx.compose.ui.unit.dp
 
 val ButtonShape = RoundedCornerShape(17.dp)
 
-/** Ana dugme: altin dolgulu ya da sadece cizgi. Basinca hafifce coker. */
+/** Ana dugme: beyaz dolgulu ya da sadece cizgi. Basinca hafifce coker. */
 @Composable
 fun BigButton(text: String, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     val down by press.collectIsPressedAsState()
     val scale by animateFloatAsState(if (down) 0.97f else 1f, spring(dampingRatio = 0.55f, stiffness = 700f), label = "press")
     val fill by animateFloatAsState(if (filled) 1f else 0f, tween(260), label = "fill")
-    val fg by animateColorAsState(if (filled) C.onGold else C.ink, tween(260), label = "fg")
-    val gold = Brush.verticalGradient(listOf(C.gold, C.gold2))
+    val fg by animateColorAsState(if (filled) C.onAmp else C.ink, tween(260), label = "fg")
     Box(
-        modifier.fillMaxWidth().scale(scale).heightIn(min = 60.dp).clip(ButtonShape).background(gold, alpha = fill)
+        modifier.fillMaxWidth().scale(scale).heightIn(min = 60.dp).clip(ButtonShape).background(C.amp.copy(alpha = fill))
             .border(1.5.dp, C.faint.copy(alpha = (1 - fill) * 0.8f), ButtonShape)
             .clickable(press, ripple(color = fg), role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,

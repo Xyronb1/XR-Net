@@ -10,7 +10,27 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[1;31mHATA:\033[0m %s\n' "$*" >&2; exit 1; }
+UPDATE=0; MOVED=0; KEEP_OFF=0
+die()  {
+  printf '\033[1;31mHATA:\033[0m %s\n' "$*" >&2
+  [ "$UPDATE" = 1 ] && rollback
+  exit 1
+}
+# Guncelleme yarida kalirsa eski surum geri gelir; kullanici erisimsiz kalmasin
+rollback() {
+  if [ "$MOVED" = 1 ] && [ -d "$PREFIX.old" ]; then rm -rf "$PREFIX"; mv "$PREFIX.old" "$PREFIX"; fi
+  keep_off
+  if [ -d /run/systemd/system ]; then systemctl restart xrnet
+  elif have rc-service; then rc-service xrnet restart
+  elif [ -x /etc/init.d/xrnet ]; then /etc/init.d/xrnet restart
+  elif have sv; then sv restart xrnet
+  else nohup /usr/local/bin/xrnet-daemon >/dev/null 2>&1 & fi
+}
+# Guncelleme, kullanicinin kapattigi "acilista basla" ayarini geri acmasin
+keep_off() {
+  [ "$KEEP_OFF" = 1 ] || return 0
+  "$PY" -I -c "import sys; sys.path.insert(0, '$PREFIX'); from xrnet import service; service.set_enabled(False)" || warn "Acilis ayari korunamadi"
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 
 case "${1:-}" in
@@ -40,6 +60,7 @@ fi
 
 USER_NAME=""
 if [ "${1:-}" = "--as-root" ]; then USER_NAME="${2:-}"; fi
+if [ "${1:-}" = "--update" ]; then UPDATE=1; fi     # calisan servis kendini gunceller (xrnet/updater.py)
 [ -n "$USER_NAME" ] || USER_NAME="${SUDO_USER:-${DOAS_USER:-}}"
 if [ -z "$USER_NAME" ] && [ -n "${PKEXEC_UID:-}" ]; then USER_NAME=$(getent passwd "$PKEXEC_UID" | cut -d: -f1); fi
 [ "$USER_NAME" = "root" ] && USER_NAME=""
@@ -118,9 +139,8 @@ EOF
 chown -R root:root "$PREFIX.new" 2>/dev/null
 chmod -R u=rwX,go=rX "$PREFIX.new"
 rm -rf "$PREFIX.old"
-[ -d "$PREFIX" ] && mv "$PREFIX" "$PREFIX.old"
+[ -d "$PREFIX" ] && mv "$PREFIX" "$PREFIX.old" && MOVED=1
 mv "$PREFIX.new" "$PREFIX" || die "Kurulum klasoru tasinamadi"
-rm -rf "$PREFIX.old"
 
 mkdir -p "$BIN"
 printf '#!/bin/sh\nexec "%s" -I %s/xrnet-run.py "$@"\n' "$PY" "$PREFIX" > "$BIN/xrnet"
@@ -189,7 +209,12 @@ fi
 
 # ------------------------------------------------------------ servis (acilista arka planda baslar)
 INIT=$("$PY" -I -c "import sys; sys.path.insert(0, '$PREFIX'); from xrnet import service; print(service.init_system())")
-rm -f /var/lib/xrnet/ui-token     # yeni servis yeni belirtec yazinca hazir oldugunu anlariz
+# Yeni servis belirteci yazinca hazir oldugunu anlariz; eskisini kullanir ki acik arayuz kopmasin
+[ -f /var/lib/xrnet/ui-token ] && mv -f /var/lib/xrnet/ui-token /var/lib/xrnet/ui-token.eski
+if [ "$UPDATE" = 1 ] && [ "$INIT" != runit ]; then
+  "$PY" -I -c "import sys; sys.path.insert(0, '$PREFIX'); from xrnet import service; sys.exit(0 if service.is_enabled() else 3)"
+  [ $? -eq 3 ] && KEEP_OFF=1
+fi
 say "Servis kuruluyor ($INIT)"
 case "$INIT" in
   systemd)
@@ -283,6 +308,8 @@ while [ $i -lt 40 ]; do
   i=$((i+1))
 done
 [ -s /var/lib/xrnet/ui-token ] || die "Servis acilmadi. Gunluk: /var/log/xrnet.log"
+rm -rf "$PREFIX.old"
+keep_off
 
 say "Kurulum tamam. Uygulama menusunde ya da masaustunde 'XR Net'; terminalde: xrnet"
 say "XR Net bilgisayar acilinca arka planda baslar ve erisimi otomatik acar."

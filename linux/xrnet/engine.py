@@ -301,6 +301,10 @@ class Engine(object):
             run = self.active
             if run is None:
                 return
+            if self.fw and not self.fw.intact():
+                # Yoklama kurallardan gecmez, bunu goremez: siteler kullanicida kapanir ama bekci acik sanirdi
+                log("Bekçi: güvenlik duvarı kuralları silinmiş, yeniden kuruluyor")
+                self._apply(gen, run, self._cfg())
             res = self._watch_probe(run)
             self._check(gen)
             ok, total = sum(1 for r in res[1:] if r.ok), len(res) - 1

@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Acilis ekrani ve widget icin; uygulama ici renkler ui/Theme.kt'de ayni degerlerle durur. -->
 <resources>
-    <color name="bg">#FFF7F7F5</color>
-    <color name="field">#FFFFFFFF</color>
-    <color name="ink">#FF17150F</color>
-    <color name="muted">#FF5E594F</color>
-    <color name="faint">#FFA29D92</color>
-    <color name="amp">#FFA87400</color>
+    <color name="bg">#FF000000</color>
+    <color name="ink">#FFFFFFFF</color>
+    <color name="muted">#FFAAAAAA</color>
+    <color name="faint">#FF6E6E6E</color>
+    <color name="amp">#FFFFFFFF</color>
 </resources>

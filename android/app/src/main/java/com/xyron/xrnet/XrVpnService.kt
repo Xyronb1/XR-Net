@@ -121,10 +121,6 @@ class Prefs(ctx: Context) {
     var startOnBoot: Boolean
         get() = p.getBoolean("startOnBoot", false)
         set(v) = p.edit().putBoolean("startOnBoot", v).apply()
-    /** Pil izni penceresi kendiliginden sadece bir kez acilir. */
-    var batteryAsked: Boolean
-        get() = p.getBoolean("batteryAsked", false)
-        set(v) = p.edit().putBoolean("batteryAsked", v).apply()
     var tileAdded: Boolean
         get() = p.getBoolean("tileAdded", false)
         set(v) = p.edit().putBoolean("tileAdded", v).apply()
@@ -132,12 +128,18 @@ class Prefs(ctx: Context) {
     var tipsHidden: Boolean
         get() = p.getBoolean("tipsHidden", false)
         set(v) = p.edit().putBoolean("tipsHidden", v).apply()
-    var theme: String
-        get() = p.getString("theme", "system") ?: "system"
-        set(v) = p.edit().putString("theme", v).apply()
     var targets: String
         get() = p.getString("targets", DEFAULT_TARGETS) ?: DEFAULT_TARGETS
         set(v) = p.edit().putString("targets", v).apply()
+
+    /** Son kontrolde guncelleme zorunluydu: deger, o sirada kurulu surum numarasi. */
+    var mustFrom: Long
+        get() = p.getLong("updMust", 0)
+        set(v) = p.edit().putLong("updMust", v).apply()
+    /** Guncelleme uygulama ekrandayken basladi: bitince geri acilsin. */
+    var reopen: Boolean
+        get() = p.getBoolean("updReopen", false)
+        set(v) { p.edit().putBoolean("updReopen", v).commit() } // kurulum bu sureci hemen kapatir
 
     companion object { const val DEFAULT_TARGETS = "discord.com, roblox.com" }
 }
@@ -176,6 +178,7 @@ class XrVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         XrState.init(this)
+        Updater.init(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -183,6 +186,10 @@ class XrVpnService : VpnService() {
         if (intent?.action == ACTION_STOP) {
             Prefs(this).wantOn = false
             shutdown("Erişim kapatıldı", byUser = true)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCK) {
+            shutdown(LOCKED, byUser = true)
             return START_NOT_STICKY
         }
         try {
@@ -198,6 +205,12 @@ class XrVpnService : VpnService() {
             if (session == null) {
                 TProxyService.loadError?.let {
                     fail("Bu cihazda çalışmıyor", "Tünel kütüphanesi yüklenemedi: $it")
+                    finish(startId)
+                    return@execute
+                }
+                if (Updater.blocks()) {
+                    fail("Güncelleme gerekiyor", LOCKED)
+                    postAlert(LOCKED)
                     finish(startId)
                     return@execute
                 }
@@ -711,6 +724,8 @@ class XrVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.xyron.xrnet.STOP"
+        private const val ACTION_LOCK = "com.xyron.xrnet.LOCK"
+        private const val LOCKED = "Güncelleyince erişim yeniden açılır."
         /** Ac/kapat isleri surec genelinde tek sirada (hev surecte tek ornek calisir). */
         private val lifecycle = Executors.newSingleThreadExecutor { r -> Thread(r, "xr-lifecycle") }
 
@@ -749,6 +764,11 @@ class XrVpnService : VpnService() {
             Prefs(ctx).wantOn = true
             val i = Intent(ctx, XrVpnService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        /** Zorunlu guncelleme: kapatir ama kullanicinin acik biraktigini unutmaz, guncellenince geri acilir. */
+        fun lock(ctx: Context) {
+            ctx.startService(Intent(ctx, XrVpnService::class.java).setAction(ACTION_LOCK))
         }
 
         fun stop(ctx: Context) {

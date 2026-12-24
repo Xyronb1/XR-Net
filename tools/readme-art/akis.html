@@ -4,7 +4,7 @@
   .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 34px; margin-top: 34px; position: relative; }
   .step { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 18px 20px; min-height: 178px; }
   .num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 16px;
-    background: linear-gradient(135deg, var(--ok), var(--ok2)); color: #1c1810; }
+    background: linear-gradient(135deg, var(--ok), var(--ok2)); color: #000; }
   .step h3 { font-size: 18px; margin-top: 14px; }
   .step p { color: var(--muted); font-size: 14.5px; line-height: 1.5; margin-top: 6px; }
   .step p b { color: var(--text); font-weight: 600; }
@@ -14,8 +14,8 @@
   .box { border-radius: 18px; padding: 18px 20px; border: 1px solid var(--line); background: var(--card); display: flex; gap: 14px; align-items: flex-start; }
   .box h4 { font-size: 17px; }
   .box p { color: var(--muted); font-size: 14.5px; line-height: 1.5; margin-top: 4px; }
-  .box.ok { border-color: rgba(230,179,76,.45); background: rgba(230,179,76,.06); }
-  .box.re { border-color: rgba(201,143,43,.4); background: rgba(201,143,43,.05); }
+  .box.ok { border-color: rgba(255,255,255,.45); background: rgba(255,255,255,.06); }
+  .box.re { border-color: rgba(170,170,170,.4); background: rgba(170,170,170,.05); }
   .box.ok svg { color: var(--ok); } .box.re svg { color: var(--warn); }
   .foot { margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap; }
   .pill { font-size: 13.5px; padding: 7px 12px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); }
@@ -32,7 +32,7 @@
   </div>
   <div class="loop">
     <div class="box ok"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg><div><h4>Açıldı</h4><p>Profil kaydedilir; bir dahaki sefere doğrudan bu profille, genelde 1-2 saniyede bağlanır.</p></div></div>
-    <div class="box re"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg><div><h4>Açılmadı</h4><p>Sıradaki profil denenir: Windows'ta 14, Linux'ta 12 profil. Hiçbiri tutmazsa Günlük ekranında neden yazar.</p></div></div>
+    <div class="box re"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg><div><h4>Açılmadı</h4><p>Sıradaki profil denenir: Windows'ta 14, Linux'ta 13 profil. Hiçbiri tutmazsa Günlük ekranında neden yazar.</p></div></div>
   </div>
   <div class="foot">
     <span class="pill">Test sitesi listesini <b>sen</b> değiştirebilirsin</span>

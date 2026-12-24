@@ -88,16 +88,22 @@ namespace XRNet
     /// <summary>
     /// Pencereyi boydan boya geçen hat ve ortasındaki şalter. Kol gerçek bir yayla kapanır, kontağa değince seker; değdiği
     /// an akım iki yana yürür. Hattan geçen her nokta gerçek bir pingdir: gider, cevabı döner; cevap gelmezse yolda söner.
+    /// Göz yormasın diye hatta tek nokta süzülür; o yoldayken gelen pingler alttaki çubuklarda görünür.
     /// </summary>
     internal sealed class HatPanel : XControl
     {
         private sealed class Dot { public float At; public bool Lost; }
 
         private const float Open = 0.56f; // radyan
-        private readonly List<Dot> dots = new List<Dot>();
+        private const float Glide = 2.4f; // noktanın hattı bir uçtan öbürüne geçme süresi (sn)
+        private Dot dot;
+        private bool lostWaiting; // nokta yoldayken kaybolan paket: sıradaki nokta onu gösterir
         private GoMode mode = GoMode.Idle;
         private bool cut, touched;
         private float angle = Open, speed, current, clock;
+
+        /// <summary>Test: her çizimde çağrılır (kare aralığı ölçümü).</summary>
+        internal static Action Painted;
 
         public HatPanel() { AccessibleRole = AccessibleRole.PushButton; AccessibleName = "Erişimi aç ya da kapat"; TabStop = false; }
 
@@ -125,7 +131,8 @@ namespace XRNet
         public void Send(bool lost)
         {
             if (mode != GoMode.On || cut || current < 1f || !Visible || !Animator.Enabled) return;
-            dots.Add(new Dot { Lost = lost });
+            if (dot != null) { lostWaiting |= lost; return; }
+            dot = new Dot { Lost = lost };
             StartAnim();
         }
 
@@ -149,10 +156,14 @@ namespace XRNet
             }
             bool live = mode == GoMode.On && touched;
             current = live ? Math.Min(1f, current + dt / 0.75f) : Math.Max(0f, current - dt / 0.3f);
-            foreach (var d in dots) d.At += dt / 0.62f;
-            dots.RemoveAll(d => d.At >= (d.Lost ? 1f : 2f));
+            if (!live) { dot = null; lostWaiting = false; }
+            if (dot != null && (dot.At += dt / Glide) >= (dot.Lost ? 1f : 2f))
+            {
+                dot = lostWaiting ? new Dot { Lost = true } : null;
+                lostWaiting = false;
+            }
             more |= mode == GoMode.Busy || Math.Abs(speed) > 0.01f || Math.Abs(angle - Math.Max(0f, goal)) > 0.004f
-                || (live ? current < 1f : current > 0f) || dots.Count > 0;
+                || (live ? current < 1f : current > 0f) || dot != null;
             return more && Visible;
         }
 
@@ -164,30 +175,43 @@ namespace XRNet
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Painted != null) Painted();
             var g = e.Graphics; Theme.Hq(g);
             float y = Height * 0.72f, gap = Math.Min(Theme.S(196), Width * 0.3f), w = 4.5f * Theme.Scale, r = 9f * Theme.Scale;
             float a = Width / 2f - gap / 2, b = Width / 2f + gap / 2, k = 1 - (float)Math.Pow(1 - current, 3);
             bool on = current > 0;
-            Color off = mode == GoMode.Error || cut ? Theme.Red : Theme.Faint, arm = on ? Theme.Amp : Theme.Mix(Theme.Text, Color.White, HoverT);
-            Segment(g, -w, a, y, w, Theme.Faint, false);
+            Color off = mode == GoMode.Error || cut ? Theme.Red : Theme.Idle, arm = Theme.Amp;
+            Segment(g, -w, a, y, w, Theme.Idle, false);
             Segment(g, b, Width + w, y, w, off, cut);
             if (on)
             {
-                Segment(g, a - (a + w) * k, a, y, w, Theme.Amp, false);
-                if (!cut) Segment(g, b, b + (Width + w - b) * k, y, w, Theme.Amp, false);
+                Segment(g, a - (a + w) * k, a, y, w, Theme.Wire, false);
+                if (!cut) Segment(g, b, b + (Width + w - b) * k, y, w, Theme.Wire, false);
             }
             using (var pen = new Pen(arm, w + 2.5f * Theme.Scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 g.DrawLine(pen, a, y, a + (float)Math.Cos(angle) * gap, y - (float)Math.Sin(angle) * gap);
             Post(g, a, y, r, w, arm);
             Post(g, b, y, r, w, on && !cut ? Theme.Amp : off);
-            foreach (var d in dots)
-            {
-                bool back = d.At > 1;
-                float q = back ? 2 - d.At : d.At, x = -w * 2 + (Width + w * 4) * Animator.Ease(q), dr = 5f * Theme.Scale;
-                float alpha = d.Lost ? Math.Max(0, 1 - d.At) : back ? 0.55f : 1f;
-                using (var brush = new SolidBrush(Color.FromArgb((int)(255 * alpha), d.Lost && d.At > 0.45f ? Theme.Red : Theme.Text)))
-                    g.FillEllipse(brush, x - dr, y - dr, dr * 2, dr * 2);
-            }
+            if (dot != null) DrawDot(g, y, w);
+        }
+
+        /// <summary>Nokta ve arkasında hat boyunca sönen izi. Uçlarda yavaşça belirir ve kaybolur.</summary>
+        private void DrawDot(Graphics g, float y, float w)
+        {
+            bool back = dot.At > 1;
+            float q = back ? 2 - dot.At : dot.At, x = Width * (0.6f * q + 0.4f * Animator.Ease(q)), r = 4.5f * Theme.Scale;
+            float edge = Animator.Ease(Math.Min(x, Width - x) / (Width * 0.09f));
+            float alpha = edge * (dot.Lost ? Math.Max(0, 1 - dot.At * dot.At) : back ? 0.5f : 0.9f);
+            if (alpha <= 0.01f) return;
+            Color c = dot.Lost ? Theme.Mix(Theme.Text, Theme.Red, (dot.At - 0.3f) / 0.25f) : Theme.Text;
+            float tail = Theme.S(72) * (back ? 1 : -1);
+            using (var trail = new LinearGradientBrush(new PointF(x, y), new PointF(x + tail, y), Color.FromArgb((int)(130 * alpha), c), Color.FromArgb(0, c)) { WrapMode = WrapMode.TileFlipX })
+                g.FillRectangle(trail, Math.Min(x, x + tail * 0.98f), y - w / 2, Math.Abs(tail * 0.98f), w);
+            float ring = r + 2.5f * Theme.Scale; // siyah halka: beyaz kolun üstünden geçerken de seçilsin
+            using (var brush = new SolidBrush(Color.FromArgb((int)(255 * alpha), Theme.Bg)))
+                g.FillEllipse(brush, x - ring, y - ring, ring * 2, ring * 2);
+            using (var brush = new SolidBrush(Color.FromArgb((int)(255 * alpha), c)))
+                g.FillEllipse(brush, x - r, y - r, r * 2, r * 2);
         }
 
         private static void Segment(Graphics g, float x0, float x1, float y, float w, Color c, bool dashed)

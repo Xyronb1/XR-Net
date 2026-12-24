@@ -35,9 +35,9 @@ class SocksServerTest {
     }
 
     /** TLS istegi tek TCP parcasinda ve tek kayitta geldiyse [whole], herhangi bir sekilde bolunmusse [split]. */
-    private fun dpiServer(ip: String, whole: Verdict, split: Verdict) {
+    private fun dpiServer(ip: String, whole: Verdict, split: Verdict, port: Int = 443) {
         val ss = ServerSocket()
-        ss.bind(InetSocketAddress(ip, 443))
+        ss.bind(InetSocketAddress(ip, port))
         closeables.add(ss)
         thread(isDaemon = true) {
             while (true) {
@@ -84,7 +84,7 @@ class SocksServerTest {
     }
 
     /** Siteyi acar; sunucunun cevabi uygulamaya aynen ulastiysa true. */
-    private fun opens(ip: String, host: String): Boolean = socks(ip, 443).use { s ->
+    private fun opens(ip: String, host: String, port: Int = 443): Boolean = socks(ip, port).use { s ->
         s.getOutputStream().write(hello(host))
         val got = ByteArray(SERVER_HELLO.size)
         try {
@@ -101,6 +101,36 @@ class SocksServerTest {
         assertEquals("listedeki site ilk denemede yontemle acilmali", 1, attempts.get())
         assertTrue(opens("127.0.0.11", "bilinmeyen.test"))
         assertTrue("listede olmayan engelli site de acilir ve ogrenilir", srv.siteMethod("bilinmeyen.test")!!.touchesPackets)
+    }
+
+    /** Discord'un ses sunuculari: saglayici engelli adi 443 disindaki portlarda da kesiyor. */
+    @Test fun sesSunucusununPortundaDaEngelAsilir() {
+        dpiServer("127.0.0.20", whole = Verdict.Cut, split = Verdict.Answer, port = 2053)
+        assertTrue(opens("127.0.0.20", "istanbul1.discord.media", 2053))
+        assertEquals(1, attempts.get())
+    }
+
+    /** TCP parcalarini birlestirip bakan kutu: sadece kaydi bolup tek parcada yollayan yontem gecer, ilk birkac denemede bulunmali. */
+    @Test fun parcalariBirlestirenKutuTekParcaKayitlaAsilir() {
+        val ss = ServerSocket()
+        ss.bind(InetSocketAddress("127.0.0.21", 2053))
+        closeables.add(ss)
+        thread(isDaemon = true) {
+            while (true) {
+                val s = try { ss.accept() } catch (_: Exception) { return@thread }
+                attempts.incrementAndGet()
+                val b = ByteArray(16384)
+                val n = s.getInputStream().read(b)
+                var at = 0
+                var records = 0
+                while (at + 5 <= n) { at += 5 + Ip.u16(b, at + 3); records++ }
+                if (at == n && records > 1) { s.getOutputStream().write(SERVER_HELLO); Thread.sleep(100) } else s.setSoLinger(true, 0)
+                s.close()
+            }
+        }
+        assertTrue(opens("127.0.0.21", "istanbul1.discord.media", 2053))
+        assertTrue("${attempts.get()} deneme", attempts.get() <= 3)
+        assertEquals("tr-rec", srv.siteMethod("istanbul1.discord.media")!!.id)
     }
 
     @Test fun engelsizSiteyeDokunulmaz() {

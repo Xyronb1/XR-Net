@@ -14,7 +14,7 @@ namespace XRNet
 {
     internal sealed class MainForm : Form
     {
-        private const string GlyphPin = "\uE718", GlyphMin = "\uE921", GlyphClose = "\uE8BB";
+        private const string GlyphPin = "\uE718", GlyphMin = "\uE921", GlyphClose = "\uE8BB", GlyphDownload = "\uE896";
 
         private readonly DpiEngine engine = new DpiEngine();
         private readonly SpeedTest speed = new SpeedTest();
@@ -48,7 +48,15 @@ namespace XRNet
         private NavMarker marker;
         private PageSlide slide;
         private int page = -1;
-        private GlyphButton pinBtn;
+        private GlyphButton pinBtn, updateBtn;
+
+        // Güncelleme
+        private readonly Updater updater = new Updater();
+        private UpdateView updateView;
+        private bool updateLocked;    // erteleme hakkı bitti: kurulana kadar erişim açılmaz
+        private string updateAsked;   // bu açılışta uyarısı gösterilen sürüm
+        private bool updatePending;   // yeni sürüm var, uyarı pencere açılınca gösterilecek
+        private bool connectAfterUpdate;
 
         // Erişim sayfası
         private readonly LinePing line;
@@ -119,6 +127,7 @@ namespace XRNet
 
             engine.Changed += () => Ui(UpdateDpiUi);
             speed.Changed += () => Ui(UpdateSpeedUi);
+            updater.Changed += () => Ui(ShowUpdateState);
             Log.Added += text => Ui(() => AppendLog(text));
 
             pinned = !previewMode && Settings.Store.GetBool("pinned", false);
@@ -203,12 +212,19 @@ namespace XRNet
             pinBtn = new GlyphButton(GlyphPin, "Başlangıca sabitle") { BackColor = Theme.Bg, Size = new Size(Theme.S(170), titleBar.Height) };
             pinBtn.Location = new Point(min.Left - pinBtn.Width - Theme.S(6), 0);
             pinBtn.Click += (s, e) => TogglePin();
-            titleBar.Controls.Add(close); titleBar.Controls.Add(min); titleBar.Controls.Add(pinBtn);
+            updateBtn = new GlyphButton(GlyphDownload, "Güncelleme var") { BackColor = Theme.Bg, Size = new Size(Theme.S(150), titleBar.Height), Active = true, Visible = false };
+            updateBtn.Location = new Point(pinBtn.Left - updateBtn.Width, 0);
+            updateBtn.Click += (s, e) => OpenUpdateView();
+            titleBar.Controls.Add(close); titleBar.Controls.Add(min); titleBar.Controls.Add(pinBtn); titleBar.Controls.Add(updateBtn);
 
             content = new Panel { BackColor = Theme.Bg, Location = new Point(1, titleBar.Bottom), Size = new Size(titleBar.Width, ClientSize.Height - titleBar.Bottom - 1) };
             Controls.Add(content);
             slide = new PageSlide();
             content.Controls.Add(slide);
+            updateView = new UpdateView(content.Size);
+            updateView.InstallClicked += InstallUpdate;
+            updateView.LaterClicked += () => { if (updateLocked) ExitApp(); else CoverWithUpdate(false); };
+            content.Controls.Add(updateView);
         }
 
         private Panel NewPage()
@@ -221,6 +237,8 @@ namespace XRNet
 
         private void SelectPage(int idx)
         {
+            if (updateLocked) return;
+            if (updateView.Visible) CoverWithUpdate(false);
             if (idx == page) return;
             int from = page;
             page = idx;
@@ -343,6 +361,7 @@ namespace XRNet
         private void OnGoClicked()
         {
             if (previewMode) return;
+            if (updateLocked) { ShowFromTray(); return; }
             switch (engine.State)
             {
                 case DpiState.Working: engine.Cancel(); break;
@@ -877,6 +896,7 @@ namespace XRNet
             menu.Items.Add("Çıkış", null, (s, e) => ExitApp());
             tray = new NotifyIcon { Icon = SmallIcon(), Text = "XR Net", ContextMenuStrip = menu, Visible = true };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+            tray.BalloonTipClicked += (s, e) => ShowFromTray();
         }
 
         private Icon SmallIcon()
@@ -987,18 +1007,143 @@ namespace XRNet
             // ShowInTaskbar değişince handle yeniden oluşur: açılış işleri sadece bir kez
             if (previewMode || initialized) return;
             initialized = true;
-            if (resume || (startHidden && Settings.Store.GetBool("autoConnect", true)))
-            {
-                if (DpiEngine.LegacyServiceRunning())
-                {
-                    Log.Info("Eski GoodbyeDPI servisi çalıştığı için otomatik bağlanma atlandı");
-                    if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski GoodbyeDPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp Aç'a bas.", ToolTipIcon.Warning);
-                }
-                else engine.Start(true);
-            }
+            bool connect = resume || (startHidden && Settings.Store.GetBool("autoConnect", true));
+            // Zorunlu güncelleme bekliyorsa önce ona bakılır; GitHub'a ulaşılamazsa indirme de olamaz, program açılır
+            bool checkFirst = Settings.Store.Get(MustKey, "") == AppPaths.Version;
+            if (connect && !checkFirst) AutoConnect();
+            connectAfterUpdate = checkFirst && connect;
+            new System.Threading.Thread(WatchUpdates) { IsBackground = true, Name = "xr-guncelleme" }.Start();
             // Tweak durumunu sessizce önceden oku, sayfa açılınca hazır olsun
             BeginInvoke((Action)RefreshTweaks);
             EnsurePinnedAsync();
+        }
+
+        private void AutoConnect()
+        {
+            if (DpiEngine.LegacyServiceRunning())
+            {
+                Log.Info("Eski GoodbyeDPI servisi çalıştığı için otomatik bağlanma atlandı");
+                if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski GoodbyeDPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp Aç'a bas.", ToolTipIcon.Warning);
+            }
+            else engine.Start(true);
+        }
+
+        // ---------------- Güncelleme ----------------
+
+        private const int FirstCheckMs = 8000, CheckMs = 20000;
+        /// <summary>Son kontrolde güncelleme zorunluydu: değer, o sırada çalışan sürüm.</summary>
+        private const string MustKey = "updMust";
+
+        /// <summary>Açılışta bakar (internet gelene kadar yeniden dener), sonra saatte bir. Kendi iş parçacığında döner.</summary>
+        private void WatchUpdates()
+        {
+            bool ok = updater.Check(FirstCheckMs);
+            if (ok) Ui(() => AnnounceUpdate(true));
+            Ui(() =>
+            {
+                if (!connectAfterUpdate || updateLocked) return;
+                connectAfterUpdate = false;
+                AutoConnect();
+            });
+            for (int wait = 30; !IsDisposed;)
+            {
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(!ok ? wait : updateLocked ? 600 : 3600));
+                if (!ok) wait = Math.Min(wait * 2, 900);
+                bool first = !ok && updater.Found == null;
+                ok = updater.Check(CheckMs);
+                if (ok) Ui(() => AnnounceUpdate(first));
+            }
+        }
+
+        /// <param name="startup">Program yeni açıldı: uyarı hemen gösterilir. Değilse pencere bir dahaki açılışını bekler, araya girmez.</param>
+        private void AnnounceUpdate(bool startup)
+        {
+            var found = updater.Found;
+            bool must = found != null && found.Forced;
+            Settings.Store.Set(MustKey, must ? AppPaths.Version : "");
+            if (must) { LockForUpdate(found); return; }
+            if (updateLocked) UnlockUpdate(); // zorunlu sürüm yayından kaldırıldı
+            if (found == null || updateAsked == found.Name) return;
+            bool news = !updatePending;
+            updatePending = true;
+            if (startup && Visible) AskUpdate();
+            else if (news && !Visible && tray != null) tray.ShowBalloonTip(8000, "XR Net " + found.Name + " çıktı", "Güncellemek için tıkla.", ToolTipIcon.None);
+        }
+
+        private void AskUpdate()
+        {
+            updatePending = false;
+            if (updateLocked || updater.Found == null || updater.Step == UpdateStep.Downloading || updater.Step == UpdateStep.Installing) return;
+            updateAsked = updater.Found.Name;
+            OpenUpdateView();
+        }
+
+        /// <summary>Erteleme hakkı bitti: güncellenene kadar erişim kapanır, pencerede sadece güncelleme ekranı kalır.</summary>
+        private void LockForUpdate(UpdateInfo found)
+        {
+            if (updateLocked) return;
+            updateLocked = true;
+            updatePending = false;
+            if (engine.State != DpiState.Off) { connectAfterUpdate = true; engine.Stop(); }
+            Log.Info("Güncelleme zorunlu: {0} kurulana kadar erişim kapalı", found.Name);
+            OpenUpdateView();
+            if (!Visible) ShowFromTray();
+        }
+
+        private void UnlockUpdate()
+        {
+            updateLocked = false;
+            CoverWithUpdate(false);
+            if (!connectAfterUpdate) return;
+            connectAfterUpdate = false;
+            AutoConnect();
+        }
+
+        private void OpenUpdateView()
+        {
+            if (updater.Found == null) return;
+            ShowUpdateState();
+            CoverWithUpdate(true);
+        }
+
+        /// <summary>Güncelleme ekranını açar ya da kapatır; altta kalan sayfa gizlenir ki klavyeyle ona geçilmesin.</summary>
+        private void CoverWithUpdate(bool on)
+        {
+            updateView.Visible = on;
+            if (on) updateView.BringToFront();
+            pages[page].Visible = !on;
+        }
+
+        private void InstallUpdate()
+        {
+            if (previewMode) return;
+            bool on = engine.State == DpiState.On || engine.State == DpiState.Working;
+            updater.Install(!Visible, on || connectAfterUpdate);
+        }
+
+        private void ShowUpdateState()
+        {
+            var step = updater.Step;
+            var found = updater.Found;
+            updateBtn.Visible = found != null;
+            if (found == null) // yeni sürüm yok ya da yayından kaldırıldı
+            {
+                Settings.Store.Set(MustKey, "");
+                updatePending = false;
+                if (updateLocked) UnlockUpdate();
+                else if (updateView.Visible) CoverWithUpdate(false);
+                return;
+            }
+            updateBtn.Text = step == UpdateStep.Downloading ? "İniyor %" + (int)(updater.Progress * 100)
+                : step == UpdateStep.Installing ? "Kuruluyor" : step == UpdateStep.Failed ? "Güncellenemedi" : "Güncelleme var";
+            updateBtn.Invalidate();
+            updateView.Update(found, step, updater.Progress, updater.Error, updateLocked, found.Left);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && updatePending) AskUpdate();
         }
 
         /// <summary>
@@ -1098,6 +1243,17 @@ namespace XRNet
             SetAdvMode(ConnectMode.Auto);
             SelectPage(3);
             Snap(Path.Combine(dir, "5-gunluk.png"));
+            var sample = new UpdateInfo { Version = new Version(1, 5, 0), Notes = new[] { "Örnek not: bağlantı daha hızlı toparlanıyor", "Örnek not: yeni indirme göstergesi" } };
+            updateBtn.Visible = true;
+            CoverWithUpdate(true);
+            updateView.Update(sample, UpdateStep.Available, 0, null, false, 2);
+            Snap(Path.Combine(dir, "7-guncelleme.png"));
+            updateView.Update(sample, UpdateStep.Downloading, 0.43, null, false, 2);
+            Snap(Path.Combine(dir, "7b-guncelleme-iniyor.png"));
+            updateView.Update(sample, UpdateStep.Available, 0, null, true, 0);
+            Snap(Path.Combine(dir, "7c-guncelleme-zorunlu.png"));
+            updateBtn.Visible = false;
+            CoverWithUpdate(false);
             var d = new DarkDialog_Preview();
             d.Run(this, Path.Combine(dir, "6-sabitle-dialog.png"));
         }

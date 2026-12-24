@@ -38,6 +38,8 @@ namespace XRNet
             if (tweakTestFile != null) return TweakTest.Run(tweakTestFile);
             string watchTestFile = ArgValue(args, "--watchtest");
             if (watchTestFile != null) return WatchTest.Run(watchTestFile);
+            string updateTestFile = ArgValue(args, "--updatetest");
+            if (updateTestFile != null) return UpdateTest.Run(updateTestFile);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -76,6 +78,8 @@ namespace XRNet
                     return 0;
                 }
                 Log.Info("XR Net {0} başladı{1}", AppPaths.Version, tray ? " (tepside)" : "");
+                resume |= args.Contains("--connect"); // güncelleme zorunluyken kapalı bekleyen bağlantı
+                Updater.Finish();
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
                 using (var form = new MainForm(tray, false, resume))
                 {
@@ -297,7 +301,7 @@ namespace XRNet
 
             // Komut oluşturma
             var o = new DpiOptions();
-            check(o.Compose(DpiEngine.FindProfile("tr-std")) == "-5 --set-ttl 5 " + DnsPicker.Servers[0].Args, "Compose tr-std -> " + o.Compose(DpiEngine.FindProfile("tr-std")));
+            check(o.Compose(DpiEngine.FindProfile("tr-std")) == "-5 --set-ttl 5 " + DnsPicker.Servers[0].Args + DpiOptions.VoicePorts, "Compose tr-std -> " + o.Compose(DpiEngine.FindProfile("tr-std")));
             check(DnsPicker.Servers.All(s => DpiOptions.ValidateArgs("-5 -q " + s.Args) == null), "DNS sunucularının parametreleri geçerli");
             check(DnsPicker.Servers.All(s => (s.Port == DnsServer.QuicPort) == s.Args.StartsWith("-q ", StringComparison.Ordinal))
                 && !DnsPicker.Swap("-5 " + DnsPicker.Servers[0].Args, DnsPicker.Servers[2]).Contains("-q"), "443. porttaki DNS'le QUIC kapalı, diğerlerinde açık");
@@ -311,13 +315,13 @@ namespace XRNet
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var best = DnsPicker.Pick(DnsPicker.Servers);
             sb.AppendLine("INFO DNS seçimi: " + (best == null ? "cevap yok" : best.Name + ", Roblox resimleri " + (DnsPicker.IsComplete(best) ? "çözülüyor" : "ÇÖZÜLMÜYOR")) + ", " + clock.ElapsedMilliseconds + " ms");
-            check(o.Compose(DpiEngine.FindProfile("tr-alt1")) == "--set-ttl 3", "Compose tr-alt1 (DNS'siz) -> " + o.Compose(DpiEngine.FindProfile("tr-alt1")));
+            check(o.Compose(DpiEngine.FindProfile("tr-alt1")) == "--set-ttl 3" + DpiOptions.VoicePorts, "Compose tr-alt1 (DNS'siz) -> " + o.Compose(DpiEngine.FindProfile("tr-alt1")));
             o = new DpiOptions { Dns = "custom", DnsAddr = "1.1.1.1", DnsPort = "5353", Quic = true, MaxPayload = true, BlacklistOn = true };
             string c1 = o.Compose(DpiEngine.FindProfile("leg-1"));
-            check(c1 == "-1 --dns-addr 1.1.1.1 --dns-port 5353 -q --max-payload --blacklist blacklist.txt" && DpiOptions.ValidateArgs(c1) == null, "Compose ek ayarlar -> " + c1);
+            check(c1 == "-1 --dns-addr 1.1.1.1 --dns-port 5353 -q --max-payload --blacklist blacklist.txt" + DpiOptions.VoicePorts && DpiOptions.ValidateArgs(c1) == null, "Compose ek ayarlar -> " + c1);
             o = new DpiOptions { Dns = "off" };
             string c2 = o.Compose(DpiEngine.FindProfile("tr-alt5"));
-            check(c2 == "-9", "Compose -9 (QUIC zaten içinde) -> " + c2);
+            check(c2 == "-9" + DpiOptions.VoicePorts, "Compose -9 (QUIC zaten içinde) -> " + c2);
             check(new DpiOptions { Dns = "custom", DnsAddr = "1.2.3" }.Validate() != null, "Hatalı özel DNS reddedildi");
             check(new DpiOptions { BlacklistOn = true, Blacklist = " , x" }.Validate() != null, "Boş site listesi reddedildi");
             check(DpiEngine.ParseHosts(DpiOptions.DefaultBlacklist, 5000).Count == 7, "Varsayılan site listesi 7 adres");
@@ -454,7 +458,7 @@ namespace XRNet
         }
     }
 
-    /// <summary>Animasyon saatinin gerçek kare hızını ölçer (yönetici gerekmez): X üç saniye boyunca yazılır.</summary>
+    /// <summary>Animasyonun kare hızını ve karelerin ne kadar eşit aralıklı olduğunu ölçer (yönetici gerekmez).</summary>
     internal static class AnimBench
     {
         public static int Run(string outFile)
@@ -466,6 +470,8 @@ namespace XRNet
             form.Controls.Add(go);
             var sw = new System.Diagnostics.Stopwatch();
             int startFrames = 0;
+            var painted = new System.Collections.Generic.List<double>();
+            HatPanel.Painted = () => { if (sw.IsRunning) painted.Add(sw.Elapsed.TotalMilliseconds); };
             form.Shown += (s, e) =>
             {
                 go.Mode = GoMode.Busy;
@@ -487,8 +493,10 @@ namespace XRNet
                 for (int i = 0; i < 120; i++) g2.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 236, 236));
                 paintMs = pw.Elapsed.TotalMilliseconds / 120;
             }
-            string text = string.Format("sure={0:0.00}s kare={1} fps={2:0.0} kare_cizim_ms={3:0.00}",
-                secs, Animator.Frames - startFrames, (Animator.Frames - startFrames) / secs, paintMs);
+            var gaps = painted.Zip(painted.Skip(1), (a, b) => b - a).Skip(5).ToList();
+            double mean = gaps.Average(), jitter = Math.Sqrt(gaps.Average(v => (v - mean) * (v - mean)));
+            string text = string.Format("sure={0:0.00}s kare={1} fps={2:0.0} kare_cizim_ms={3:0.00} aralik_ms={4:0.0} sapma_ms={5:0.00} en_uzun_ms={6:0.0}",
+                secs, Animator.Frames - startFrames, (Animator.Frames - startFrames) / secs, paintMs, mean, jitter, gaps.Max());
             File.WriteAllText(outFile, text);
             return 0;
         }

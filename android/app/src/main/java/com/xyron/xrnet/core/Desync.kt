@@ -49,10 +49,10 @@ data class Method(
 object Desync {
     val PROFILES = listOf(
         Method("tr-std", "TR Standart", tlsRec = true, split = "sni"),
+        Method("tr-rec", "Sadece TLS kaydı", tlsRec = true),
         Method("tr-mix", "Kayıt + ters sıra", tlsRec = true, split = "midsni", disorder = true),
         Method("tr-split", "Parçalama", split = "2"),
         Method("tr-dis", "Ters sıra", split = "1", disorder = true),
-        Method("tr-rec", "Sadece TLS kaydı", tlsRec = true),
         Method("tr-oob", "OOB", split = "sni", oob = true),
         Method("tr-recoob", "Kayıt + OOB", tlsRec = true, split = "sni", oob = true),
         Method("tr-disoob", "Ters sıra + OOB", split = "sni", disorder = true, oob = true),
@@ -64,8 +64,11 @@ object Desync {
 
     fun find(id: String?) = PROFILES.firstOrNull { it.id == id }
 
-    /** Bir baglanti acilmazsa sirayla denenecek yontemler (ByeDPI'in otomatik modu gibi). */
-    val RETRY_ORDER = listOf("tr-std", "tr-recoob", "tr-mix", "tr-oob", "tr-disoob", "tr-split", "tr-rec")
+    /**
+     * Bir baglanti acilmazsa sirayla denenecek yontemler (ByeDPI'in otomatik modu gibi). tr-rec kaydi boler ama tek TCP
+     * parcasinda yollar: TCP parcalarini birlestirip bakan kutulardan gecen odur (Discord'un ses portlarinda olculdu).
+     */
+    val RETRY_ORDER = listOf("tr-rec", "tr-std", "tr-recoob", "tr-mix", "tr-oob", "tr-disoob", "tr-split")
 
     /** HTTP isteginin Host degeri (kucuk harf); yoksa null. */
     fun httpHost(d: ByteArray): String? {
@@ -143,13 +146,10 @@ object Desync {
         var data = data0
         val (host, off) = parseSni(data, data.size)
         val hlen = host?.length ?: 0
-        var recEnd = 0
         if (m.tlsRec && off > 0) {
-            val r = splitRecord(data, off + maxOf(1, hlen / 2))
-            data = r.first; recEnd = r.second
+            data = splitRecord(data, off + maxOf(1, hlen / 2)).first
         }
-        var pos = splitPos(m.split, off, hlen)
-        if (pos == 0 && recEnd > 0) pos = recEnd
+        val pos = splitPos(m.split, off, hlen)
         sendParts(sock, out, data, pos, m, hooks)
     }
 

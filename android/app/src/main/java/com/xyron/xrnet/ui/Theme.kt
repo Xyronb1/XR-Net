@@ -3,7 +3,6 @@ package com.xyron.xrnet.ui
 import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -19,32 +18,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Tek vurgu: hattan gecen akim ([amp]); ana dugme ayni altinin dolgusu ([gold]-[gold2]). Kirmizi ([bad]) sadece kopuk hat ve kayip paket icin.
- * [bg], [field], [ink], [muted], [faint], [amp] res/values/colors.xml ile ayni.
+ * Siyah ustune beyaz. Kirmizi ([bad]) sadece kopuk hat, kayip paket ve hata icin. Hattin kendisi gri kalir
+ * ([wire] akim varken, [idle] yokken) ki ustunden gecen beyaz nokta gorunsun.
+ * [bg], [ink], [muted], [faint] res/values/colors.xml ile ayni.
  */
-class Palette(
-    val bg: Color, val field: Color, val line: Color, val faint: Color, val muted: Color, val ink: Color,
-    val amp: Color, val gold: Color, val gold2: Color, val onGold: Color, val bad: Color, val dark: Boolean,
-)
+class Palette {
+    val bg = Color(0xFF000000)
+    val field = Color(0xFF121212)
+    val line = Color(0xFF2E2E2E)
+    val faint = Color(0xFF6E6E6E)
+    val muted = Color(0xFFAAAAAA)
+    val ink = Color(0xFFFFFFFF)
+    val amp = Color(0xFFFFFFFF)
+    val onAmp = Color(0xFF000000)
+    val wire = Color(0xFF8C8C8C)
+    val idle = Color(0xFF4A4A4A)
+    val bad = Color(0xFFF2836C)
+}
 
-val DarkPalette = Palette(
-    bg = Color(0xFF100F0D), field = Color(0xFF1C1A17), line = Color(0xFF2C2924), faint = Color(0xFF6A6357),
-    muted = Color(0xFFACA596), ink = Color(0xFFF4F0E7), amp = Color(0xFFE6B34C), gold = Color(0xFFE6B34C),
-    gold2 = Color(0xFFC98F2B), onGold = Color(0xFF1B1404), bad = Color(0xFFF2836C), dark = true,
-)
-
-val LightPalette = Palette(
-    bg = Color(0xFFF7F7F5), field = Color(0xFFFFFFFF), line = Color(0xFFDCDAD4), faint = Color(0xFFA29D92),
-    muted = Color(0xFF5E594F), ink = Color(0xFF17150F), amp = Color(0xFFA87400), gold = Color(0xFFEAB949),
-    gold2 = Color(0xFFD59C2E), onGold = Color(0xFF1B1404), bad = Color(0xFFB5331F), dark = false,
-)
-
-private val LocalPalette = staticCompositionLocalOf { DarkPalette }
 private val LocalReducedMotion = staticCompositionLocalOf { false }
 
-/** Gecerli tema renkleri. */
-val C: Palette
-    @Composable @ReadOnlyComposable get() = LocalPalette.current
+/** Tema renkleri. */
+val C = Palette()
 
 /** Kullanici sistemde animasyonlari kapatti mi; o zaman her sey aninda son haline gecer. */
 val reducedMotion: Boolean
@@ -67,16 +62,15 @@ object Type {
 }
 
 @Composable
-fun XrTheme(palette: Palette, content: @Composable () -> Unit) {
+fun XrTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val still = remember { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val base = if (palette.dark) darkColorScheme() else lightColorScheme()
-    val scheme = base.copy(
-        primary = palette.amp, onPrimary = palette.bg, background = palette.bg, onBackground = palette.ink,
-        surface = palette.bg, onSurface = palette.ink, onSurfaceVariant = palette.muted, outline = palette.faint,
-        surfaceContainerHighest = palette.field, error = palette.bad,
+    val scheme = darkColorScheme(
+        primary = C.amp, onPrimary = C.onAmp, background = C.bg, onBackground = C.ink,
+        surface = C.bg, onSurface = C.ink, onSurfaceVariant = C.muted, outline = C.faint,
+        surfaceContainerHighest = C.field, error = C.bad,
     )
-    CompositionLocalProvider(LocalPalette provides palette, LocalReducedMotion provides still) {
+    CompositionLocalProvider(LocalReducedMotion provides still) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }

@@ -136,6 +136,13 @@ namespace XRNet
 
         // ---------- Komut oluşturma ----------
 
+        /// <summary>
+        /// Discord'un ses sunucuları 443 dışındaki TLS portlarını da kullanır; sağlayıcı engelli adı orada da kesiyor ve arama
+        /// "RTC bağlanıyor"da takılıyordu. 8443 bilerek yok: GoodbyeDPI ek portlarda yerel ağı ayırmaz, modem ve kamera
+        /// panelleri (çoğu 8443) sahte paket yüzünden açılmazdı.
+        /// </summary>
+        public const string VoicePorts = " --port 2053 --port 2083 --port 2087 --port 2096";
+
         /// <summary>Profilin çekirdek parametrelerine DNS / QUIC / liste / CPU ek ayarlarını ekler.</summary>
         public string Compose(DpiProfile p)
         {
@@ -150,6 +157,7 @@ namespace XRNet
             if (Quic && !tokens.Contains("-q") && !tokens.Contains("-9")) sb.Append(" -q");
             if (MaxPayload && !modern && !tokens.Contains("--max-payload")) sb.Append(" --max-payload");
             if (BlacklistOn) sb.Append(" --blacklist ").Append(BlacklistFile);
+            sb.Append(VoicePorts);
             return sb.ToString();
         }
 

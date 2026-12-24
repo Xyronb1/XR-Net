@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 
 /** Arka planda kapanmama: pil optimizasyonu muafiyeti ve arka plan kisitlamasi. */
 object Background {
@@ -22,12 +23,15 @@ object Background {
     fun restricted(ctx: Context): Boolean =
         Build.VERSION.SDK_INT >= 28 && (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted
 
-    /** Sistemin tek dokunusluk izin penceresi; acilamazsa pil listesi, o da yoksa uygulama bilgisi. */
+    @RequiresApi(23)
     @SuppressLint("BatteryLife") // Magaza disi dagitim; surekli calisan VPN bu iznin asil kullanim yeri
+    fun requestIntent(ctx: Context) =
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", ctx.packageName, null))
+
+    /** Sistemin tek dokunusluk izin penceresi; acilamazsa pil listesi, o da yoksa uygulama bilgisi. */
     fun request(ctx: Context) {
         if (Build.VERSION.SDK_INT < 23) return
-        val self = Uri.fromParts("package", ctx.packageName, null)
-        open(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, self)) ||
+        open(ctx, requestIntent(ctx)) ||
             open(ctx, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) || openAppInfo(ctx)
     }
 

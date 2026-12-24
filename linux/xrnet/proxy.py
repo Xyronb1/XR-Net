@@ -1,4 +1,4 @@
-"""Seffaf TCP proxy: guvenlik duvarinin yonlendirdigi 80/443 baglantilarini karsilar.
+"""Seffaf TCP proxy: guvenlik duvarinin yonlendirdigi web baglantilarini (common.WEB_PORTS) karsilar.
 
 Asil hedefi SO_ORIGINAL_DST ile ogrenir, ayni hedefe isaretli (MARK) bir baglanti acar, ilk paketi
 (ClientHello / HTTP istegi) secili yontemle gonderir, sonra iki yonu oldugu gibi aktarir. Sunucudan cevap
@@ -45,11 +45,11 @@ def original_dst(conn):
 
 def read_first(conn, port):
     """Istemcinin ilk verisini okur; TLS'te kaydin tamamini (en fazla 16 KB) bekler."""
-    conn.settimeout(FIRST_WAIT if port == 443 else 2.0)
+    conn.settimeout(FIRST_WAIT if port in common.TLS_PORTS else 2.0)
     data = b""
     try:
         data = conn.recv(16384)
-        while port == 443 and data and not desync.tls_record_complete(data) and len(data) < 16384:
+        while port in common.TLS_PORTS and data[:1] == b"\x16" and not desync.tls_record_complete(data) and len(data) < 16384:
             more = conn.recv(16384)
             if not more:
                 break
@@ -216,7 +216,7 @@ class Proxy(object):
             if first is None:
                 first = read_first(conn, dst[1])
             if first:
-                host = desync.parse_sni(first)[0] if dst[1] == 443 or first[:1] == b"\x16" else None
+                host = desync.parse_sni(first)[0] if first[:1] == b"\x16" else None
                 if host and (not self.list_only or common.host_in_list(host, self.sites)):
                     self.stats["desync"] += 1
                     up, reply = self._first_exchange(up, first, dst, family, host)

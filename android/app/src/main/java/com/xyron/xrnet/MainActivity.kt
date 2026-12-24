@@ -10,7 +10,9 @@ import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -21,7 +23,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,38 +46,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.xyron.xrnet.ui.AccessScreen
 import com.xyron.xrnet.ui.Actions
 import com.xyron.xrnet.ui.C
-import com.xyron.xrnet.ui.DarkPalette
-import com.xyron.xrnet.ui.LightPalette
 import com.xyron.xrnet.ui.LogScreen
-import com.xyron.xrnet.ui.Palette
 import com.xyron.xrnet.ui.SettingsScreen
 import com.xyron.xrnet.ui.SpeedScreen
 import com.xyron.xrnet.ui.Tabs
+import com.xyron.xrnet.ui.UpdateButton
+import com.xyron.xrnet.ui.UpdateScreen
 import com.xyron.xrnet.ui.XrTheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Acilista sirayla istenen izinlerden biri ekranda; ekran donse de unutulmaz. */
+    private var asking = false
+    private var startAfterVpn = false
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) XrVpnService.start(this)
-        else XrState.set { UiState(phase = Phase.Error, title = "İzin verilmedi", sub = "XR Net çalışmak için VPN iznine ihtiyaç duyar.") }
+        val start = startAfterVpn
+        startAfterVpn = false
+        if (r.resultCode == Activity.RESULT_OK) { if (start) XrVpnService.start(this) }
+        else if (start) XrState.set { UiState(phase = Phase.Error, title = "İzin verilmedi", sub = "XR Net çalışmak için VPN iznine ihtiyaç duyar.") }
+        askNext()
     }
-    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askNext() }
+    private val settingsPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { askNext() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         XrState.init(this)
-        val prefs = Prefs(this)
-        var theme by mutableStateOf(prefs.theme)
+        Updater.init(this)
         val actions = Actions(
             toggle = ::toggle,
             allowBackground = { if (Device.unrestricted) Background.openAppInfo(this) else Background.request(this) },
@@ -84,19 +83,36 @@ class MainActivity : ComponentActivity() {
             addWidget = { done -> if (!XrWidget.requestPin(this)) done("Ana ekranda boş yere uzun bas, Widget'lar içinden XR Net'i seç.") },
         )
         setContent {
-            val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-            val p = if (dark) DarkPalette else LightPalette
-            SideEffect { applySystemBars(p) }
-            XrTheme(p) { App(actions, theme) { theme = it; prefs.theme = it } }
+            SideEffect { applySystemBars() }
+            XrTheme { App(actions) }
         }
         // Hizli ayarlar ya da widget'tan "ac" ile gelindiyse (izin gerekiyordu) hemen baslat
+        asking = savedInstanceState?.getBoolean(KEY_ASKING) == true
+        startAfterVpn = savedInstanceState?.getBoolean(KEY_START) == true
         if (savedInstanceState == null) handleAutostart(intent)
-        askBatteryOnce(prefs)
+        if (!asking) askNext()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_ASKING, asking)
+        outState.putBoolean(KEY_START, startAfterVpn)
     }
 
     override fun onResume() {
         super.onResume()
         Device.refresh(this)
+        Updater.resumed(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Updater.shown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Updater.hidden()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -109,30 +125,49 @@ class MainActivity : ComponentActivity() {
         handleAutostart(intent)
     }
 
-    /** Ilk basarili acilistan sonra pil iznini bir kez kendiliginden sorar; sonrasi Ayarlar'da ve ana ekranda durur. */
-    private fun askBatteryOnce(prefs: Prefs) {
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                XrState.flow.map { it.phase == Phase.On }.distinctUntilChanged().collectLatest { on ->
-                    if (!on || prefs.batteryAsked || Background.unrestricted(this@MainActivity)) return@collectLatest
-                    delay(1_800) // once "Erisim acik" gorulsun
-                    prefs.batteryAsked = true
-                    Background.request(this@MainActivity)
-                }
-            }
-        }
+    /**
+     * Calismak icin gereken izinleri acilista arka arkaya ister: bildirim, VPN, pil, kendini guncelleme. Verilen bir daha
+     * sorulmaz, verilmeyen uygulamanin bir dahaki acilisinda yeniden sorulur. Istege bagli kisayollar ana ekranda durur.
+     */
+    private fun askNext() {
+        asking = true
+        for (step in Need.entries) if (asked.add(step) && ask(step)) return
+        asking = false
+        Device.refresh(this)
     }
 
-    /** Durum/gezinme cubugu rengi ve simge rengi (acik temada koyu simgeler). */
+    /** Izin eksikse sistemin penceresini acar ve true doner. */
+    private fun ask(step: Need): Boolean = try {
+        when (step) {
+            Need.Notifications -> (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                .also { if (it) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            Need.Vpn -> VpnService.prepare(this)?.let { vpnPermission.launch(it); true } ?: false
+            Need.Battery -> if (Build.VERSION.SDK_INT < 23 || Background.unrestricted(this)) false else {
+                settingsPage.launch(Background.requestIntent(this))
+                true
+            }
+            Need.Install -> if (Build.VERSION.SDK_INT < 26 || Updater.allowed()) false else {
+                settingsPage.launch(Updater.permissionIntent())
+                Toast.makeText(this, "XR Net kendini güncelleyebilsin: bu izni aç, sonra geri dön.", Toast.LENGTH_LONG).show()
+                true
+            }
+        }
+    } catch (e: Exception) { // bu telefonda o sayfa yok: siradaki izne gec
+        XrState.log("İzin sayfası açılamadı ($step): ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** Durum/gezinme cubugu siyah, simgeleri beyaz. */
     @Suppress("DEPRECATION")
-    private fun applySystemBars(p: Palette) {
-        val argb = p.bg.toArgb()
+    private fun applySystemBars() {
+        val argb = C.bg.toArgb()
         window.decorView.setBackgroundColor(argb)
-        window.statusBarColor = if (Build.VERSION.SDK_INT >= 23 || p.dark) argb else 0xFF000000.toInt() // Android 5: koyu simge yok
-        window.navigationBarColor = if (Build.VERSION.SDK_INT >= 26 || p.dark) argb else 0xFF000000.toInt()
+        window.statusBarColor = argb
+        window.navigationBarColor = argb
         val c = WindowCompat.getInsetsController(window, window.decorView)
-        c.isAppearanceLightStatusBars = !p.dark
-        c.isAppearanceLightNavigationBars = !p.dark
+        c.isAppearanceLightStatusBars = false
+        c.isAppearanceLightNavigationBars = false
     }
 
     private fun handleAutostart(i: Intent?) {
@@ -163,23 +198,42 @@ class MainActivity : ComponentActivity() {
 
     private fun toggle() {
         if (XrState.state.value.engaged) { XrVpnService.stop(this); return }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         XrState.set { UiState(phase = Phase.Working, title = "Bağlanıyor", sub = "Hazırlanıyor") }
         val i = VpnService.prepare(this)
-        if (i != null) vpnPermission.launch(i) else XrVpnService.start(this)
+        if (i == null) XrVpnService.start(this) else {
+            asked.add(Need.Vpn)
+            asking = true
+            startAfterVpn = true
+            vpnPermission.launch(i)
+        }
     }
 
-    companion object { const val EXTRA_AUTOSTART = "autostart" }
+    private enum class Need { Notifications, Vpn, Battery, Install }
+
+    companion object {
+        const val EXTRA_AUTOSTART = "autostart"
+        private const val KEY_ASKING = "asking"
+        private const val KEY_START = "startAfterVpn"
+        /** Bu surecte sorulanlar: ekran donunce ya da one gelince bastan sorulmasin. */
+        private val asked = HashSet<Need>()
+    }
 }
 
 private val TABS = listOf("Bağlantı", "Hız", "Ayarlar", "Günlük")
 
 @Composable
-private fun App(actions: Actions, theme: String, onTheme: (String) -> Unit) {
+private fun App(actions: Actions) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    val update by Updater.state.collectAsState()
+    if (update.info != null && update.open) {
+        BackHandler { if (!update.locked) Updater.close() }
+        Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            UpdateScreen(update, Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 36.dp))
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        if (update.info != null) UpdateButton(update, Modifier.align(Alignment.End).padding(end = 10.dp))
         AnimatedContent(
             tab, Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
@@ -197,7 +251,7 @@ private fun App(actions: Actions, theme: String, onTheme: (String) -> Unit) {
                         when (t) {
                             0 -> AccessScreen(actions, frame)
                             1 -> Box(frame) { SpeedScreen() }
-                            else -> Box(frame) { SettingsScreen(actions, theme, onTheme) }
+                            else -> Box(frame) { SettingsScreen(actions) }
                         }
                     }
                 }

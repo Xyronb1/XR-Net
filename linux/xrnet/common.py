@@ -46,6 +46,10 @@ def set_home(path):
     TOKEN_FILE = os.path.join(path, "ui-token")
 
 CONTROL_HOST = "www.google.com"
+# Discord'un ses sunuculari 443 disindaki TLS portlarini da kullanir; saglayici engelli adi orada da kesiyor ve arama
+# "RTC baglaniyor"da takiliyordu
+TLS_PORTS = (443, 2053, 2083, 2087, 2096, 8443)
+WEB_PORTS = (80,) + TLS_PORTS
 DEFAULT_SITES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net",
                  "discord.media", "roblox.com", "rbxcdn.com"]
 DEFAULT_TARGETS = ["discord.com", "roblox.com"]

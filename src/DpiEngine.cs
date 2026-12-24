@@ -264,40 +264,64 @@ namespace XRNet
             return false;
         }
 
-        /// <summary>Gömülü goodbyedpi dosyalarını hedef klasöre yazar (içerik farklıysa). 64 bit Windows'ta x64,
-        /// 32 bit Windows 10'da x86 sürümü kullanılır.</summary>
+        /// <summary>
+        /// Exe'nin içindeki motor dosyalarını hedef klasöre koyar; eksik ya da bozuk olanı yeniler. İnternetten bir şey inmez.
+        /// 64 bit Windows'ta x64, 32 bit Windows 10'da x86 sürümü kullanılır.
+        /// </summary>
         public static void ExtractBinaries(string dir)
         {
             if (IsArmWindows())
-                throw new InvalidOperationException("ARM işlemcili Windows'ta GoodbyeDPI'ın ağ sürücüsü çalışmıyor. Hızlandırma ayarları yine kullanılabilir.");
+                throw new InvalidOperationException("ARM işlemcili Windows'ta XR Net'in ağ sürücüsü çalışmıyor. Hızlandırma ayarları yine kullanılabilir.");
             Directory.CreateDirectory(dir);
             var asm = Assembly.GetExecutingAssembly();
             bool x64 = Environment.Is64BitOperatingSystem;
             string prefix = x64 ? "gdpi." : "gdpi32.";
-            foreach (string name in new[] { "goodbyedpi.exe", "WinDivert.dll", x64 ? "WinDivert64.sys" : "WinDivert32.sys" })
+            foreach (string name in new[] { EngineName + ".exe", "WinDivert.dll", x64 ? "WinDivert64.sys" : "WinDivert32.sys" })
             {
                 using (var s = asm.GetManifestResourceStream(prefix + name))
                 {
-                    if (s == null) throw new InvalidOperationException("Gömülü dosya eksik: " + name);
+                    if (s == null) throw new InvalidOperationException("XRNet.exe eksik ya da bozuk. Son sürümü yeniden indir.");
                     var ms = new MemoryStream();
                     s.CopyTo(ms);
-                    byte[] want = ms.ToArray();
-                    string path = Path.Combine(dir, name);
-                    if (File.Exists(path))
-                    {
-                        byte[] have = File.ReadAllBytes(path);
-                        if (have.SequenceEqual(want)) continue;
-                    }
-                    try { File.WriteAllBytes(path, want); }
-                    catch (IOException)
-                    {
-                        // Sürücü yüklüyse .sys kilitli olabilir; aynı sürüm zaten yüklü demektir.
-                        if (!name.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)) throw;
-                        Log.Info("{0} kullanımda, mevcut dosya kullanılacak.", name);
-                    }
+                    PutFile(Path.Combine(dir, name), ms.ToArray());
                 }
             }
         }
+
+        /// <summary>Dosya zaten aynıysa dokunmaz. Kilitliyse (kapanmakta olan eski motor, antivirüs taraması) birkaç kez dener.</summary>
+        private static void PutFile(string path, byte[] want)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(want)) return;
+                    File.WriteAllBytes(path, want);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    // Sürücü yüklüyse .sys kilitli olabilir; aynı sürüm zaten yüklü demektir.
+                    if (path.EndsWith(".sys", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                    {
+                        Log.Info("Ağ sürücüsü kullanımda, mevcut dosya kullanılacak.");
+                        return;
+                    }
+                    if (attempt == 6)
+                    {
+                        Log.Info("Motor dosyası yazılamadı: {0}", ex.Message);
+                        throw new InvalidOperationException(BlockedText);
+                    }
+                }
+                Thread.Sleep(250 * attempt);
+            }
+        }
+
+        /// <summary>Motor dosyasının ve sürecinin adı (açık kaynak projenin kendi adı; lisansı NOTICE dosyasında).</summary>
+        private const string EngineName = "goodbyedpi";
+        private const string EngineStopped = "Bağlantı motoru durdu";
+        private static string BlockedText { get { return "XR Net'in dosyaları açılamıyor, antivirüs engelliyor olabilir. Güvenilenlere ekle: " + AppPaths.BinDir; } }
 
         // ---------- Sağlayıcı ----------
 
@@ -596,7 +620,7 @@ namespace XRNet
             string err;
             if (!StartProcess(first, token, out err))
             {
-                Finish(token, DpiState.Error, "GoodbyeDPI açılamadı", err);
+                Finish(token, DpiState.Error, "Bağlantı açılamadı", err);
                 return;
             }
             Finish(token, DpiState.On, "Erişim açık", "Hızlı kontrol yapılıyor…");
@@ -651,7 +675,7 @@ namespace XRNet
             {
                 if (!ReferenceEquals(active, best) && !StartProcess(best, token, out err))
                 {
-                    Finish(token, DpiState.Error, "GoodbyeDPI açılamadı", err);
+                    Finish(token, DpiState.Error, "Bağlantı açılamadı", err);
                     return;
                 }
                 Accept(token, best, bestRes, clock, key, true);
@@ -739,13 +763,13 @@ namespace XRNet
                 ok, targetRes.Count, clock.Elapsed.TotalSeconds));
         }
 
-        /// <summary>goodbyedpi.exe'yi başlatır. İptal edilmiş çalıştırmada yeni süreç bırakmaz (OperationCanceledException).</summary>
+        /// <summary>Motoru başlatır; önce dosyalarını denetler, eksik ya da bozuksa exe'nin içinden yeniler. İptal edilmiş çalıştırmada yeni süreç bırakmaz (OperationCanceledException).</summary>
         private bool StartProcess(DpiRun run, CancellationToken token, out string error)
         {
             error = null;
             StopProcess(token);
             token.ThrowIfCancellationRequested();
-            string exe = Path.Combine(AppPaths.BinDir, "goodbyedpi.exe");
+            string exe = Path.Combine(AppPaths.BinDir, EngineName + ".exe");
             string procArgs = run.Args;
             if (EngineSim.On)
             {
@@ -754,6 +778,11 @@ namespace XRNet
                 Interlocked.Increment(ref EngineSim.Starts);
                 exe = Proc.System32("ping.exe");
                 procArgs = EngineSim.Mode == EngineSim.Crash ? "-n 3 127.0.0.1" : "-n 900 127.0.0.1";
+            }
+            else
+            {
+                try { ExtractBinaries(AppPaths.BinDir); }
+                catch (Exception ex) { error = ex.Message; return false; }
             }
             var psi = new ProcessStartInfo(exe, procArgs)
             {
@@ -766,7 +795,12 @@ namespace XRNet
             var output = new List<string>();
             Process np;
             try { np = Process.Start(psi); }
-            catch (Exception ex) { error = ex.Message; return false; }
+            catch (Exception ex)
+            {
+                Log.Info("    Motor başlatılamadı: {0}", ex.Message);
+                error = BlockedText; // dosya az önce yerine kondu: ya silindi ya da çalışması engellendi
+                return false;
+            }
             job.Add(np);
             DataReceivedEventHandler onData = (s, e) =>
             {
@@ -784,10 +818,11 @@ namespace XRNet
             {
                 string text;
                 lock (output) text = string.Join(" | ", output.Where(l => l.Trim().Length > 0).Reverse().Take(4).Reverse());
-                Log.Info("    goodbyedpi kapandı (kod {0}): {1}", np.ExitCode, text);
+                text = System.Text.RegularExpressions.Regex.Replace(text, EngineName + @"(\.exe)?", "motor", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                Log.Info("    Motor kapandı (kod {0}): {1}", np.ExitCode, text);
                 error = text.IndexOf("filter", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("driver", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "WinDivert sürücüsü açılamadı. Antivirüs engelliyor olabilir veya başka bir GoodbyeDPI çalışıyor."
-                    : "goodbyedpi.exe hemen kapandı: " + (text.Length > 0 ? text : "parametreleri kontrol et");
+                    ? "Ağ sürücüsü açılamadı. Antivirüs engelliyor olabilir ya da başka bir DPI programı çalışıyor."
+                    : "Bağlantı motoru hemen kapandı: " + (text.Length > 0 ? text : "parametreleri kontrol et");
                 np.Dispose();
                 return false;
             }
@@ -805,7 +840,7 @@ namespace XRNet
                 KillQuietly(np);
                 throw new OperationCanceledException(token);
             }
-            Log.Info("    goodbyedpi.exe {0}", run.Args);
+            Log.Info("    Parametreler: {0}", run.Args);
             return true;
         }
 
@@ -835,15 +870,15 @@ namespace XRNet
             }
             if (tooMany)
             {
-                Log.Info("goodbyedpi 2 dakikada 5 kez kapandı, yeniden başlatma bekletiliyor");
-                SetErrorIfCurrent(token, "GoodbyeDPI durdu", "Sürekli kapanıyor (antivirüs engelliyor olabilir). Birkaç dakika sonra tekrar denenecek.");
+                Log.Info("Motor 2 dakikada 5 kez kapandı, yeniden başlatma bekletiliyor");
+                SetErrorIfCurrent(token, EngineStopped, "Sürekli kapanıyor (antivirüs engelliyor olabilir). Birkaç dakika sonra tekrar denenecek.");
                 return;
             }
-            Log.Info("goodbyedpi beklenmedik şekilde kapandı, yeniden başlatılıyor");
+            Log.Info("Motor beklenmedik şekilde kapandı, yeniden başlatılıyor");
             try
             {
                 string err;
-                if (!StartProcess(run, token, out err)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
+                if (!StartProcess(run, token, out err)) SetErrorIfCurrent(token, EngineStopped, err);
             }
             catch (OperationCanceledException) { }
         }
@@ -873,14 +908,14 @@ namespace XRNet
         private static void KillQuietly(Process p)
         {
             try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } }
-            catch (Exception ex) { Log.Info("goodbyedpi durdurulamadı: {0}", ex.Message); }
+            catch (Exception ex) { Log.Info("Motor durdurulamadı: {0}", ex.Message); }
             finally { p.Dispose(); }
         }
 
         /// <summary>Önceki çökmeden kalmış, bizim klasörümüzdeki goodbyedpi süreçlerini kapatır.</summary>
         private static void KillOrphans()
         {
-            foreach (var p in Process.GetProcessesByName("goodbyedpi"))
+            foreach (var p in Process.GetProcessesByName(EngineName))
             {
                 try
                 {
@@ -895,14 +930,14 @@ namespace XRNet
         /// <summary>Kullanıcının eski GoodbyeDPI kurulumu çalışıyorsa uyarır (iki WinDivert filtresi çakışır).</summary>
         private static void WarnConflicts()
         {
-            foreach (var p in Process.GetProcessesByName("goodbyedpi"))
+            foreach (var p in Process.GetProcessesByName(EngineName))
             {
                 try
                 {
                     string path = "";
                     try { path = p.MainModule.FileName; } catch { }
                     if (!path.StartsWith(AppPaths.BinDir, StringComparison.OrdinalIgnoreCase))
-                        Log.Info("UYARI: Başka bir goodbyedpi.exe çalışıyor ({0}). Çakışma olabilir; o kurulumu kapatman önerilir.", path == "" ? "servis" : path);
+                        Log.Info("UYARI: Başka bir DPI programı çalışıyor ({0}). Çakışma olabilir; o kurulumu kapatman önerilir.", path == "" ? "servis" : path);
                 }
                 finally { p.Dispose(); }
             }
@@ -1059,7 +1094,7 @@ namespace XRNet
             Log.Info("Bekçi: {0} bazı adları eksik çözüyor, {1} kullanılacak", used.Name, best.Name);
             dnsNow = best;
             string err;
-            if (!StartProcess(new DpiRun(run.Profile, DnsPicker.Swap(run.Args, best)), token, out err)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
+            if (!StartProcess(new DpiRun(run.Profile, DnsPicker.Swap(run.Args, best)), token, out err)) SetErrorIfCurrent(token, EngineStopped, err);
             FlushDns();
         }
 
@@ -1128,10 +1163,10 @@ namespace XRNet
                 if (partialStreak < PartialPatience) return WatchRetryMs * 2;
                 if (partialStreak == PartialPatience)
                 {
-                    WatchStatus(token, "Bağlantı toparlanıyor", "GoodbyeDPI yenileniyor…");
+                    WatchStatus(token, "Bağlantı toparlanıyor", "Kısa sürer…");
                     FlushDns();
                     string perr;
-                    if (!StartProcess(run, token, out perr)) SetErrorIfCurrent(token, "GoodbyeDPI durdu", perr);
+                    if (!StartProcess(run, token, out perr)) SetErrorIfCurrent(token, EngineStopped, perr);
                     return WatchRetryMs;
                 }
                 // Yenilemek de yetmedi: büyük ihtimalle sitenin kendi sorunu. Açılınca durum kendiliğinden düzelir.
@@ -1163,12 +1198,12 @@ namespace XRNet
                     dnsNow = next;
                     Log.Info("Bekçi: DNS sunucusu değiştiriliyor ({0})", next.Name);
                 }
-                WatchStatus(token, "Bağlantı toparlanıyor", "GoodbyeDPI yeniden başlatılıyor…");
+                WatchStatus(token, "Bağlantı toparlanıyor", "Yeniden bağlanıyor…");
                 FlushDns();
                 string err;
                 if (!StartProcess(new DpiRun(run.Profile, args), token, out err))
                 {
-                    SetErrorIfCurrent(token, "GoodbyeDPI durdu", err);
+                    SetErrorIfCurrent(token, EngineStopped, err);
                     return WatchOkMs;
                 }
                 return WatchRetryMs;
@@ -1229,7 +1264,7 @@ namespace XRNet
         /// </summary>
         public static string RemoveLegacyService()
         {
-            string backup = Path.Combine(AppPaths.DataDir, "GoodbyeDPI-servis-yedek-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".reg");
+            string backup = Path.Combine(AppPaths.DataDir, "eski-dpi-servisi-yedek-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".reg");
             string output;
             int code = Proc.Run(Proc.System32("reg.exe"), "export \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\" + LegacyService + "\" \"" + backup + "\" /y", 15000, out output);
             if (code != 0 || !File.Exists(backup)) throw new InvalidOperationException("Servis yedeklenemedi, kaldırma iptal: " + output.Trim());
@@ -1240,7 +1275,7 @@ namespace XRNet
             }
             code = Proc.Run(Proc.System32("sc.exe"), "delete " + LegacyService, 15000, out output);
             if (code != 0) throw new InvalidOperationException("Servis silinemedi: " + output.Trim());
-            Log.Info("Eski GoodbyeDPI servisi kaldırıldı. Yedek: {0}", backup);
+            Log.Info("Eski DPI servisi kaldırıldı. Yedek: {0}", backup);
             return backup;
         }
 

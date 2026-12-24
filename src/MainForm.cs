@@ -379,8 +379,8 @@ namespace XRNet
         private bool ResolveLegacyService()
         {
             if (!DpiEngine.LegacyServiceInstalled()) return true;
-            if (!DarkDialog.Ask(this, "Eski GoodbyeDPI servisi kurulu",
-                "Bilgisayarında önceden .cmd ile sistem başlangıcına kurulmuş bir GoodbyeDPI servisi var. XR Net ile aynı anda çalışırsa ikisi çakışır ve siteler açılmayabilir.\n\n" +
+            if (!DarkDialog.Ask(this, "Eski bir DPI servisi kurulu",
+                "Bilgisayarında önceden .cmd ile sistem başlangıcına kurulmuş başka bir DPI servisi var. XR Net ile aynı anda çalışırsa ikisi çakışır ve siteler açılmayabilir.\n\n" +
                 "Servis durdurulup sistemden kaldırılsın mı? Önce ayarı ProgramData\\XRNet klasörüne .reg olarak yedeklenir; istersen çift tıklayıp geri kurabilirsin.",
                 "Kaldır ve devam et", "Vazgeç")) return false;
             try { DpiEngine.RemoveLegacyService(); return true; }
@@ -415,7 +415,7 @@ namespace XRNet
             ispLbl.Set(isp.Asn == "unknown" ? "Sağlayıcı" : isp.Name, Theme.Text);
             var prof = engine.ActiveProfile;
             profileLbl.Set(prof != null ? prof.Name : engine.State == DpiState.Working ? "yöntem aranıyor" : "hazır", Theme.Muted);
-            tip.SetToolTip(profileLbl, engine.ActiveArgs != null ? "goodbyedpi.exe " + engine.ActiveArgs : "Henüz çalışan profil yok");
+            tip.SetToolTip(profileLbl, engine.ActiveArgs != null ? "Parametreler: " + engine.ActiveArgs : "Henüz çalışan profil yok");
             ShowSites();
 
             if (tray != null)
@@ -568,7 +568,7 @@ namespace XRNet
         {
             "Son çalışan profil anında açılır, 2-3 sn'de doğrulanır. Siteler açılmazsa diğer profiller sırayla denenir.",
             "Seçtiğin profil test beklemeden doğrudan açılır. Sağdaki ek ayarlar komuta eklenir.",
-            "goodbyedpi.exe'ye yazdığın parametreler aynen verilir. Tüm seçenekler \"+ Parametre ekle\" menüsünde."
+            "Yazdığın parametreler motora aynen verilir. Tüm seçenekler \"+ Parametre ekle\" menüsünde."
         };
         private static readonly string[] DnsNames = { "Otomatik seç (önerilen)", "Hep Yandex (Roblox resimleri açılmayabilir)", "Özel DNS sunucusu", "Kapalı (sağlayıcının DNS'i)" };
 
@@ -649,14 +649,14 @@ namespace XRNet
             customBox.TextChanged += (s, e) => AdvChanged();
             flagBtn = new FlatButton("+ Parametre ekle", false) { Bounds = new Rectangle(x0, Theme.S(232), Theme.S(170), Theme.S(30)) };
             flagBtn.Click += (s, e) => flagMenu.Show(flagBtn, new Point(0, flagBtn.Height));
-            tip.SetToolTip(flagBtn, "GoodbyeDPI'ın bütün seçenekleri, gruplanmış ve Türkçe açıklamalı.");
+            tip.SetToolTip(flagBtn, "Motorun bütün seçenekleri, gruplanmış ve Türkçe açıklamalı.");
             p.Controls.Add(flagBtn);
             var allLbl = NewLabel(DpiOptions.Flags.Length + " seçeneğin hepsi menüde", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleRight);
             allLbl.SetBounds(flagBtn.Right, Theme.S(232), colW - flagBtn.Width, Theme.S(30));
             p.Controls.Add(allLbl);
             BuildFlagMenu();
 
-            SectionLabel(p, "Çalışacak komut", x0, Theme.S(272), colW);
+            SectionLabel(p, "Çalışacak parametreler", x0, Theme.S(272), colW);
             var cmdHost = new Panel { Bounds = new Rectangle(x0, Theme.S(296), colW, content.Height - Theme.S(296 + 22)), Padding = new Padding(Theme.S(11), Theme.S(9), Theme.S(9), Theme.S(9)) };
             cmdHost.Paint += (s, e) => PaintField(e.Graphics, cmdHost);
             cmdPreview = new Label { BackColor = Theme.Card, ForeColor = Theme.Muted, Font = new Font("Consolas", 8.75f), AutoSize = false, Dock = DockStyle.Fill };
@@ -675,7 +675,7 @@ namespace XRNet
             dnsCombo = new DarkCombo { Bounds = new Rectangle(rx + Theme.S(60), Theme.S(30), rw - Theme.S(60), Theme.S(26)) };
             dnsCombo.Items.AddRange(DnsNames);
             dnsCombo.SelectedIndexChanged += (s, e) => AdvChanged();
-            tip.SetToolTip(dnsCombo, "Sağlayıcının DNS'i engelli sitelere sahte cevap verir. GoodbyeDPI DNS isteklerini başka bir sunucuya,\nfarklı bir porta yönlendirerek bunu aşar (--dns-addr / --dns-port, IPv6 için --dnsv6-addr / --dnsv6-port).");
+            tip.SetToolTip(dnsCombo, "Sağlayıcının DNS'i engelli sitelere sahte cevap verir. XR Net DNS isteklerini başka bir sunucuya,\nfarklı bir porta yönlendirerek bunu aşar (--dns-addr / --dns-port, IPv6 için --dnsv6-addr / --dnsv6-port).");
             p.Controls.Add(dnsCombo);
 
             var alab = NewLabel("Adres", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
@@ -694,7 +694,7 @@ namespace XRNet
             blackToggle = new Toggle("Sadece listedeki sitelere uygula  (--blacklist)") { Bounds = new Rectangle(rx, Theme.S(156), rw, Theme.S(26)) };
             tip.SetToolTip(quicToggle, "Tarayıcılar HTTP/3 (QUIC, UDP) yerine TCP kullanır. Kapalıyken YouTube, Instagram gibi engelsiz siteler daha hızlı açılır;\nengelli bir site tarayıcıda bazen açılıp bazen açılmıyorsa aç. DNS 443. porttaysa (OpenDNS) kendiliğinden eklenir, yoksa paket kaybı olur.");
             tip.SetToolTip(payloadToggle, "Dosya indirme gibi büyük veri paketleri işlenmez; işlemci yükü azalır. Modern modlarda (-5..-9) zaten açık.");
-            tip.SetToolTip(blackToggle, "Açıkken GoodbyeDPI sadece aşağıdaki sitelere (ve alt alan adlarına) dokunur, diğer trafik hiç değişmez.");
+            tip.SetToolTip(blackToggle, "Açıkken XR Net sadece aşağıdaki sitelere (ve alt alan adlarına) dokunur, diğer trafik hiç değişmez.");
             foreach (var t in new[] { quicToggle, payloadToggle, blackToggle })
             {
                 t.CheckedChanged += (s, e) => AdvChanged();
@@ -1022,8 +1022,8 @@ namespace XRNet
         {
             if (DpiEngine.LegacyServiceRunning())
             {
-                Log.Info("Eski GoodbyeDPI servisi çalıştığı için otomatik bağlanma atlandı");
-                if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski GoodbyeDPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp Aç'a bas.", ToolTipIcon.Warning);
+                Log.Info("Eski bir DPI servisi çalıştığı için otomatik bağlanma atlandı");
+                if (tray != null) tray.ShowBalloonTip(5000, "XR Net", "Eski bir DPI servisi çalışıyor. Çakışmasın diye XR Net otomatik açılmadı; simgeye tıklayıp Aç'a bas.", ToolTipIcon.Warning);
             }
             else engine.Start(true);
         }

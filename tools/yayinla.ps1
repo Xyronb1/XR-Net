@@ -30,7 +30,7 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $Dir) { $Dir = Join-Path $root 'bin' }
 if (-not $Notes) { $Notes = Join-Path $PSScriptRoot 'surum-notlari.json' }
 $keyFile = if ($env:XR_UPDATE_KEY) { $env:XR_UPDATE_KEY } else { Join-Path $env:USERPROFILE 'AndroidBuild\keys\xr-net-update.xml' }
-$liveUrl = if ($env:XR_UPDATE_LIVE) { $env:XR_UPDATE_LIVE } else { 'https://github.com/Xyronb1/XR-Net/releases/latest/download/update.json' } # XR_UPDATE_LIVE: deneme sunucusu
+$repo = 'Xyronb1/XR-Net'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
 function Stop-Script([string]$message) { Write-Host "HATA: $message" -ForegroundColor Red; exit 1 }
@@ -54,6 +54,13 @@ function Get-LinuxVersion([string]$tar) {
 function Get-Published([System.Security.Cryptography.RSACryptoServiceProvider]$rsa) {
     # Yayındaki update.json. Güncelleme geçmişi oradan sürer; imzası tutmayan dosyaya güvenilmez
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    # Adres etiketle kurulur: GitHub 'latest' yönlendirmesini birkaç dakika önbellekte tutuyor, üst üste iki yayında eskisini verirdi
+    $liveUrl = $env:XR_UPDATE_LIVE   # deneme sunucusu
+    if (-not $liveUrl) {
+        $latest = & gh api "repos/$repo/releases/latest" --jq .tag_name
+        if ($LASTEXITCODE -ne 0 -or $latest -notmatch '^v[\d.]+$') { Stop-Script 'Son yayın öğrenilemedi (gh api).' }
+        $liveUrl = "https://github.com/$repo/releases/download/$latest/update.json"
+    }
     $web = New-Object Net.WebClient
     try {
         $raw = $web.DownloadData($liveUrl)

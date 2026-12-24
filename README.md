@@ -122,7 +122,7 @@ XR Net bu ilk paketi filtrenin okuyamayacağı şekilde gönderir: paketi site a
 | | Windows | Linux |
 |---|---|---|
 | **Paket işleme** | [GoodbyeDPI](https://github.com/ValdikSS/GoodbyeDPI) 0.2.3 + [WinDivert](https://github.com/basil00/WinDivert) sürücüsü, exe'nin içine gömülü | Yerel aracı (şeffaf proxy) + nftables / iptables yönlendirmesi |
-| **DNS** | GoodbyeDPI DNS yönlendirmesi → OpenDNS, Quad9 ya da Yandex (53 dışı port; tam cevap veren seçilir) | Yerel DNS yönlendirici → OpenDNS + Quad9, yedekte Yandex (53 dışı port) |
+| **DNS** | Motorun DNS yönlendirmesi → OpenDNS, Quad9 ya da Yandex (53 dışı port; tam cevap veren seçilir) | Yerel DNS yönlendirici → OpenDNS + Quad9, yedekte Yandex (53 dışı port) |
 | **Arayüz** | Yerel WinForms penceresi + tepsi simgesi | `127.0.0.1:47820` adresinde yerel web arayüzü + `xrnet` komutu |
 | **Açılışta başlama** | Görev Zamanlayıcı görevi (UAC sormadan, tepside) | systemd, OpenRC, runit ya da SysV servisi |
 | **Hızlandırma** | netsh, kayıt defteri, güç planı (35 ayar) | sysctl (35 ayar), kalıcı dosya `/etc/sysctl.d/99-xrnet.conf` |
@@ -277,7 +277,7 @@ XR Net açılışta ve çalışırken saatte bir yeni sürüme bakar. Yeni sür�
 | Açılışta başlamasın | Üstteki **Başlangıçta sabit** yazısına tıkla |
 | İnterneti hızlandır | **Hız** → **Hepsini uygula** |
 | Ayarları eski haline getir | **Hız** → **Geri al** |
-| Profili elle seç | **Ayarlar** → **Profil seç**; GoodbyeDPI'ın 41 seçeneği **Özel** sekmesinde |
+| Profili elle seç | **Ayarlar** → **Profil seç**; motorun 41 seçeneği **Özel** sekmesinde |
 
 ### Linux
 
@@ -310,9 +310,9 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Hızını ölç | **Hız** sekmesi → **Hızı ölç** (gecikme, dalgalanma, indirme, yükleme) |
 | Ne olduğunu gör | **Günlük** sekmesi |
 
-**Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında ByeDPI'daki **OOB** (TCP acil baytı) teknikleri de var.
+**Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında **OOB** (TCP acil baytı) teknikleri de var.
 
-Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. Yapı ByeDPI'ın Android sürümüyle aynıdır: VPN'e gelen paketleri [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) uygulamanın içindeki yerel proxy'ye taşır, bağlantıları telefonun kendi TCP'si kurar; XR Net sadece ilk paketin şeklini değiştirir. Bildirim çubuğundaki anahtar simgesi VPN'den kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
+Android'de XR Net bir **yerel VPN** olarak çalışır: trafik hiçbir uzak sunucuya gönderilmez, telefonun içinde işlenip doğrudan hedefe gider. VPN'e gelen paketleri [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) uygulamanın içindeki yerel proxy'ye taşır, bağlantıları telefonun kendi TCP'si kurar; XR Net sadece ilk paketin şeklini değiştirir. Bildirim çubuğundaki anahtar simgesi VPN'den kaynaklanır. Aynı anda başka bir VPN açılırsa XR Net kendiliğinden kapanır.
 
 Uygulamanın kendisi de tünelin içindedir: hız testi ve site kontrolü telefondaki diğer uygulamalarla aynı yoldan geçer, yani gördüğün hız gerçek kullanım hızıdır. XR Net 30 saniyede bir interneti tünelin içinden dener. Tünelden hiçbir yer açılmıyor ama hat çalışıyorsa tüneli bir kez yeniden kurar; yine olmazsa VPN'i kapatıp bildirim gösterir, telefonun interneti kesik kalmaz. Ne olduğu **Günlük** sekmesinde yazar (tünelden geçen paket, bağlantı ve DNS sayıları dahil).
 
@@ -427,7 +427,7 @@ Zaten daha iyi bir değere sahip ayarlar küçültülmez (örneğin sistemde tam
 - **Veri toplanmaz.** XR Net hesap istemez, kullanım istatistiği göndermez, reklam içermez.
 - **Dışarıya giden bağlantılar** yalnızca şunlardır: bağlantı testi için test siteleri, DNS için OpenDNS, Quad9 ya da Yandex DNS, pencere açıkken gecikme ölçümü için `1.1.1.1` ve `8.8.8.8` adreslerine ping, sağlayıcı adını göstermek için `ip-api.com` yeni sürüm kontrolü ve indirmesi için GitHub ve yalnızca sen başlatırsan hız testi için Cloudflare.
 - **Linux arayüzü** sadece `127.0.0.1` adresinden açılır; her istek kurulumda oluşturulan erişim anahtarıyla doğrulanır ve yabancı adreslerden gelen istekler reddedilir.
-- **Windows'ta** GoodbyeDPI dosyaları, yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
+- **Windows'ta** ağ motoru exe'nin içinde gömülüdür, ayrıca bir şey indirilmez. Dosyaları yalnızca yöneticilerin yazabildiği `Program Files` klasörüne çıkarılır; başka bir program bu dosyaları değiştiremez.
 - **Android'de** XR Net yerel bir VPN'dir: trafik telefonda işlenir, XR Net'e ait ya da başka bir sunucuya gönderilmez. Uygulama yalnızca internet, ağ durumu, bildirim, arka planda çalışma (pil kısıtlaması), kendini güncelleme (uygulama yükleme) ve telefon açılınca başlama izinlerini kullanır.
 - **İmzalı güncelleme:** Program yalnızca geliştiricinin özel anahtarıyla imzalanmış sürüm bilgisini kabul eder; anahtar bu depoda değildir.
 - **İndirme doğrulaması:** PowerShell kurulum komutu, indirdiği dosyanın SHA-256 özetini sürüm sayfasındaki değerle karşılaştırır; tutmazsa dosyayı çalıştırmaz.

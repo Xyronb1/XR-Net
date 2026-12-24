@@ -236,7 +236,7 @@ namespace XRNet
                 // 6) goodbyedpi sürekli çöker: sonsuz döngü yerine durup sonra tekrar denemeli
                 EngineSim.Mode = EngineSim.Crash;
                 e.SimKill();
-                check(waitFor(() => e.State == DpiState.Error && e.StatusText == "GoodbyeDPI durdu", 30000), "Sürekli çökme sınırlandı -> " + st());
+                check(waitFor(() => e.State == DpiState.Error && e.StatusText == "Bağlantı motoru durdu", 30000), "Sürekli çökme sınırlandı -> " + st());
                 EngineSim.Mode = EngineSim.Ok;
                 check(waitFor(() => e.State == DpiState.On, 20000), "Çökme sonrası kendiliğinden yeniden açıldı -> " + st());
 
@@ -279,7 +279,32 @@ namespace XRNet
                 "--fake-resend", "--max-payload", "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9"
             };
             var missing = helpFlags.Where(h => DpiOptions.Flags.All(f => f.Flag != h)).ToList();
-            check(missing.Count == 0 && DpiOptions.Flags.Length == helpFlags.Length, "GoodbyeDPI seçenekleri eksiksiz (" + DpiOptions.Flags.Length + "/" + helpFlags.Length + ")" + (missing.Count > 0 ? " eksik: " + string.Join(" ", missing) : ""));
+            check(missing.Count == 0 && DpiOptions.Flags.Length == helpFlags.Length, "Motor seçenekleri eksiksiz (" + DpiOptions.Flags.Length + "/" + helpFlags.Length + ")" + (missing.Count > 0 ? " eksik: " + string.Join(" ", missing) : ""));
+
+            // Motor dosyaları exe'nin içinden çıkar; silinen ya da bozulan kendiliğinden yenilenir
+            string engineDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outFile)), "motor-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                DpiEngine.ExtractBinaries(engineDir);
+                Func<string> state = () => string.Join(",", Directory.GetFiles(engineDir).OrderBy(f => f).Select(f => Path.GetFileName(f) + new FileInfo(f).Length));
+                string whole = state(), exe = Directory.GetFiles(engineDir, "*.exe")[0], dll = Directory.GetFiles(engineDir, "*.dll")[0];
+                check(Directory.GetFiles(engineDir).Length == 3, "Motor dosyaları exe'nin içinden çıktı: " + whole);
+                File.Delete(exe); File.WriteAllBytes(dll, new byte[10]);
+                DpiEngine.ExtractBinaries(engineDir);
+                check(state() == whole, "Silinen ve bozulan motor dosyası kendiliğinden yenilendi");
+                File.WriteAllBytes(exe, new byte[10]);
+                var busy = new FileStream(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(700); busy.Dispose(); });
+                DpiEngine.ExtractBinaries(engineDir);
+                check(state() == whole, "Kısa süre kilitli kalan dosya beklenip yenilendi");
+                File.WriteAllBytes(exe, new byte[10]);
+                string text = "";
+                using (new FileStream(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    try { DpiEngine.ExtractBinaries(engineDir); } catch (InvalidOperationException ex) { text = ex.Message; }
+                check(text.Contains("antivirüs"), "Hep engellenen dosyada ne yapılacağı yazıyor -> " + text);
+            }
+            catch (Exception ex) { check(false, "Motor dosyaları: " + ex.Message); }
+            finally { try { Directory.Delete(engineDir, true); } catch (Exception) { } }
 
             // Özel parametre doğrulama
             Action<string, bool> args = (a, valid) =>

@@ -16,6 +16,7 @@ import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
+import com.xyron.xrnet.core.ExtraRoots
 import com.xyron.xrnet.core.UpdateException
 import com.xyron.xrnet.core.UpdateInfo
 import com.xyron.xrnet.core.UpdateManifest
@@ -28,6 +29,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 /** Permission: "bilinmeyen kaynak" izni bekleniyor. Confirm: sistemin kurulum penceresi onay bekliyor. */
@@ -410,11 +412,14 @@ object Updater {
     private fun text(path: String, timeoutMs: Int): ByteArray =
         ByteArrayOutputStream().also { fetch(path, timeoutMs, 1L shl 20, it) {} }.toByteArray()
 
+    private val oldPhoneTls by lazy { ExtraRoots.factory(ExtraRoots.load(app.resources.openRawResource(R.raw.github_roots))) }
+
     private fun fetch(path: String, timeoutMs: Int, limit: Long, out: OutputStream, progress: (Long) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
         val c = URL(BASE_URL + path).openConnection() as HttpURLConnection
         c.connectTimeout = timeoutMs.coerceAtMost(20_000)
         c.readTimeout = timeoutMs.coerceAtMost(20_000)
+        if (Build.VERSION.SDK_INT < 26 && c is HttpsURLConnection) c.sslSocketFactory = oldPhoneTls
         c.useCaches = false
         c.setRequestProperty("User-Agent", "XRNet")
         try {

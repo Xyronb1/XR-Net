@@ -58,7 +58,7 @@ namespace XRNet
             new FlagInfo("Hazır modlar", "-6", FlagArg.None, "-6", "Modern: yanlış SEQ sahte paket + ters parçalama"),
             new FlagInfo("Hazır modlar", "-7", FlagArg.None, "-7", "Modern: yanlış checksum sahte paket + ters parçalama"),
             new FlagInfo("Hazır modlar", "-8", FlagArg.None, "-8", "Modern: yanlış SEQ + yanlış checksum"),
-            new FlagInfo("Hazır modlar", "-9", FlagArg.None, "-9", "Modern: -8 + QUIC engeli (GoodbyeDPI varsayılanı)"),
+            new FlagInfo("Hazır modlar", "-9", FlagArg.None, "-9", "Modern: -8 + QUIC engeli (motorun varsayılanı)"),
 
             new FlagInfo("HTTP hileleri", "-p", FlagArg.None, "-p", "Pasif DPI'yi engelle (sahte yönlendirme/RST paketlerini düşür)"),
             new FlagInfo("HTTP hileleri", "-r", FlagArg.None, "-r", "Host başlığını hoSt olarak değiştir"),
@@ -167,12 +167,12 @@ namespace XRNet
             switch (Mode)
             {
                 case ConnectMode.Custom:
-                    return "goodbyedpi.exe " + CustomArgs.Trim();
+                    return CustomArgs.Trim();
                 case ConnectMode.Profile:
-                    return "goodbyedpi.exe " + Compose(DpiEngine.FindProfile(ProfileId) ?? DpiEngine.Profiles[0]);
+                    return Compose(DpiEngine.FindProfile(ProfileId) ?? DpiEngine.Profiles[0]);
                 default:
                     var first = autoOrder.Count > 0 ? autoOrder[0] : DpiEngine.Profiles[0];
-                    return string.Format("İlk deneme ({0}), olmazsa {1} profil sırayla:\ngoodbyedpi.exe {2}",
+                    return string.Format("İlk deneme ({0}), olmazsa {1} profil sırayla:\n{2}",
                         first.Name, DpiEngine.Profiles.Count(x => x.AutoScan), Compose(first));
             }
         }

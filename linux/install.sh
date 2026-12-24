@@ -168,7 +168,7 @@ Exec=/usr/local/bin/xrnet
 Icon=xrnet
 Terminal=false
 Categories=Network;Utility;
-Keywords=dpi;goodbyedpi;discord;roblox;speedtest;internet;
+Keywords=dpi;discord;roblox;speedtest;internet;
 StartupWMClass=xrnet'
 mkdir -p /usr/share/applications
 printf '%s\n' "$DESKTOP_ENTRY" > /usr/share/applications/xrnet.desktop

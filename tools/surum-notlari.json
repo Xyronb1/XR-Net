@@ -1,9 +1,9 @@
 {
   "windows": [
-    "Program kendini günceller: Güncelle'ye bas, gerisini o yapar",
+    "Silinen ya da bozulan dosyalarını kendi içinden onarıyor",
+    "Hata mesajları sadeleşti, ne yapacağın yazıyor",
     "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
-    "Hattaki nokta artık yavaş ve akıcı süzülüyor",
-    "Siyah üstüne beyaz yeni görünüm"
+    "Kendini güncelliyor; siyah üstüne beyaz yeni görünüm"
   ],
   "linux": [
     "Program kendini günceller: Güncelle'ye bas ya da xrnet update yaz",
@@ -12,7 +12,7 @@
     "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"
   ],
   "android": [
-    "Uygulama kendini günceller: Güncelle'ye dokun, gerisini o yapar",
+    "Kendini güncelleme Android 5, 6 ve 7'de de çalışıyor",
     "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
     "Gereken izinler ilk açılışta sırayla istenir",
     "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"

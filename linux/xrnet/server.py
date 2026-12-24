@@ -19,8 +19,10 @@ WEB_DIR = os.path.join(common.APP_DIR, "web")
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/logo.png": ("logo.png", "image/png")}
+STATIC.update(("/fonts/%s.ttf" % f, ("fonts/%s.ttf" % f, "font/ttf"))
+              for f in ("Roboto-Regular", "Roboto-Bold", "RobotoCondensed-Regular", "RobotoCondensed-Bold"))
 CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+       "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'")
 
 
 class ThreadingServer(ThreadingMixIn, HTTPServer):

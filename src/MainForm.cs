@@ -20,6 +20,7 @@ namespace XRNet
         private readonly SpeedTest speed = new SpeedTest();
         private readonly bool startHidden;
         private readonly bool previewMode;
+        private readonly bool resume;
         private bool pinned;
         private bool exiting;
         private bool initialized;
@@ -84,8 +85,10 @@ namespace XRNet
         private TextBox logBox;
         private string lastNotified = "";
 
-        public MainForm(bool startHidden, bool previewMode)
+        /// <param name="resume">Güncellenen eski sürüm bağlıydı: pencere açılınca bağlantı sürdürülür.</param>
+        public MainForm(bool startHidden, bool previewMode, bool resume = false)
         {
+            this.resume = resume;
             this.startHidden = startHidden;
             this.previewMode = previewMode;
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
@@ -169,7 +172,7 @@ namespace XRNet
             titleBar.Paint += (s, e) =>
             {
                 Theme.Hq(e.Graphics);
-                Theme.Draw(e.Graphics, "XR Net", Theme.F(13f, true), Theme.Text, new RectangleF(Theme.S(25), 0, Theme.S(100), titleBar.Height), StringAlignment.Near);
+                Theme.Draw(e.Graphics, "XR Net", Theme.N(15f), Theme.Text, new RectangleF(Theme.S(25), 0, Theme.S(100), titleBar.Height), StringAlignment.Near);
             };
             Controls.Add(titleBar);
 
@@ -235,7 +238,7 @@ namespace XRNet
 
         private static Label NewLabel(string text, Font f, Color c, ContentAlignment align)
         {
-            return new Label { Text = text, Font = f, ForeColor = c, BackColor = Theme.Bg, AutoSize = false, TextAlign = align };
+            return new Label { Text = text, UseCompatibleTextRendering = true, Font = f, ForeColor = c, BackColor = Theme.Bg, AutoSize = false, TextAlign = align };
         }
 
         // ---------------- Erişim sayfası ----------------
@@ -247,23 +250,24 @@ namespace XRNet
 
             int x0 = Theme.S(28);
 
-            goBtn = new FlatButton("Aç", true) { Bounds = new Rectangle(W - x0 - Theme.S(176), Theme.S(22), Theme.S(176), Theme.S(54)), TextSize = 13f };
-            goBtn.Click += (s, e) => OnGoClicked();
-            statusLbl = new SwapText(Theme.F(31f, true), Theme.Text, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(8), Theme.S(8), goBtn.Left - x0, Theme.S(58)) };
-            subLbl = new SwapText(Theme.F(10.75f), Theme.Muted, StringAlignment.Near) { Bounds = new Rectangle(x0 - Theme.S(2), statusLbl.Bottom, goBtn.Left - x0, Theme.S(22)) };
-            p.Controls.Add(statusLbl); p.Controls.Add(subLbl); p.Controls.Add(goBtn);
+            statusLbl = new SwapText(Theme.N(37f), Theme.Text, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(9), Theme.S(8), W - x0 * 2, Theme.S(60)) };
+            subLbl = new SwapText(Theme.F(11f), Theme.Muted, StringAlignment.Near) { Bounds = new Rectangle(x0 - Theme.S(2), statusLbl.Bottom, W - x0 * 2, Theme.S(24)) };
+            p.Controls.Add(statusLbl); p.Controls.Add(subLbl);
 
             hat = new HatPanel { Bounds = new Rectangle(0, Theme.S(90), W, Theme.S(164)) };
             hat.Click += (s, e) => OnGoClicked();
             p.Controls.Add(hat);
 
-            // Hattın iki ucu: solda bilgisayar ve kullanılan profil, sağda sağlayıcı
-            int ey = hat.Bottom, half = W / 2 - x0;
+            // Telefondaki sıra: hat, altında büyük düğme. İki yanında hattın uçları: bilgisayar ve sağlayıcı
+            goBtn = new FlatButton("Aç", true) { Bounds = new Rectangle((W - Theme.S(320)) / 2, hat.Bottom - Theme.S(4), Theme.S(320), Theme.S(56)), TextSize = 14f };
+            goBtn.Click += (s, e) => OnGoClicked();
+            p.Controls.Add(goBtn);
+            int ey = hat.Bottom + Theme.S(4), half = goBtn.Left - x0 - Theme.S(12);
             var pc = new SwapText(Theme.F(10f, true), Theme.Text, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(2), ey, half, Theme.S(20)) };
             pc.Set("Bu bilgisayar", Theme.Text);
             profileLbl = new SwapText(Theme.F(9.5f), Theme.Muted, StringAlignment.Center) { Bounds = new Rectangle(x0 - Theme.S(2), pc.Bottom, half, Theme.S(20)) };
-            ispLbl = new SwapText(Theme.F(10f, true), Theme.Text, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W / 2, ey, half + Theme.S(2), Theme.S(20)) };
-            var net = new SwapText(Theme.F(9.5f), Theme.Muted, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W / 2, ispLbl.Bottom, half + Theme.S(2), Theme.S(20)) };
+            ispLbl = new SwapText(Theme.F(10f, true), Theme.Text, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W - x0 - half, ey, half + Theme.S(2), Theme.S(20)) };
+            var net = new SwapText(Theme.F(9.5f), Theme.Muted, StringAlignment.Center) { AlignRight = true, Bounds = new Rectangle(W - x0 - half, ispLbl.Bottom, half + Theme.S(2), Theme.S(20)) };
             net.Set("internet", Theme.Muted);
             p.Controls.Add(pc); p.Controls.Add(profileLbl); p.Controls.Add(ispLbl); p.Controls.Add(net);
 
@@ -441,7 +445,7 @@ namespace XRNet
             int rx = x0 + colW + Theme.S(52);
 
             int rw = content.Width - rx - Theme.S(24);
-            tweakHeader = NewLabel("Ağ ayarları kontrol ediliyor…", Theme.F(12f, true), Theme.Text, ContentAlignment.MiddleLeft);
+            tweakHeader = NewLabel("Ağ ayarları kontrol ediliyor…", Theme.N(14f), Theme.Text, ContentAlignment.MiddleLeft);
             tweakHeader.SetBounds(rx, Theme.S(6), rw, Theme.S(24));
             tweakSub = NewLabel("Ayarın üstüne gel: ne işe yaradığını gösterir.", Theme.F(8.5f), Theme.Muted, ContentAlignment.MiddleLeft);
             tweakSub.SetBounds(rx, tweakHeader.Bottom, rw, Theme.S(18));
@@ -983,7 +987,7 @@ namespace XRNet
             // ShowInTaskbar değişince handle yeniden oluşur: açılış işleri sadece bir kez
             if (previewMode || initialized) return;
             initialized = true;
-            if (startHidden && Settings.Store.GetBool("autoConnect", true))
+            if (resume || (startHidden && Settings.Store.GetBool("autoConnect", true)))
             {
                 if (DpiEngine.LegacyServiceRunning())
                 {

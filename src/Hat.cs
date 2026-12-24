@@ -278,9 +278,9 @@ namespace XRNet
         /// <summary>Büyük sayı, birimi ve altında adı; bittiği x'i döndürür.</summary>
         private static float Figure(Graphics g, float x, string value, string unit, string label, Color c)
         {
-            var big = Theme.F(23f);
+            var big = Theme.N(25f);
             float w = g.MeasureString(value, big, PointF.Empty, StringFormat.GenericTypographic).Width;
-            Theme.Draw(g, value, big, c, new RectangleF(x - Theme.S(4), -Theme.S(2), w + Theme.S(20), Theme.S(40)), StringAlignment.Near);
+            Theme.Draw(g, value, big, c, new RectangleF(x - Theme.S(6), -Theme.S(2), w + Theme.S(20), Theme.S(40)), StringAlignment.Near);
             if (unit.Length > 0) Theme.Draw(g, unit, Theme.F(11f), Theme.Muted, new RectangleF(x + w + Theme.S(3), Theme.S(5), Theme.S(40), Theme.S(32)), StringAlignment.Near);
             Theme.Draw(g, label, Theme.F(9.5f), Theme.Muted, new RectangleF(x - Theme.S(2), Theme.S(36), Theme.S(100), Theme.S(20)), StringAlignment.Near);
             return x + Math.Max(w + Theme.S(unit.Length > 0 ? 30 : 0), Theme.S(58));

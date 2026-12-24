@@ -2,9 +2,17 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
+
+// Güncelleme sırasında hangi kopyanın yeni olduğu buradan anlaşılır (Takeover)
+[assembly: AssemblyTitle("XR Net")]
+[assembly: AssemblyProduct("XR Net")]
+[assembly: AssemblyCompany("Xyron")]
+[assembly: AssemblyVersion(XRNet.AppPaths.Version)]
+[assembly: AssemblyFileVersion(XRNet.AppPaths.Version)]
 
 namespace XRNet
 {
@@ -13,7 +21,7 @@ namespace XRNet
     {
         public const string AppName = "XR Net";
         public const string ExeName = "XRNet.exe";
-        public const string Version = "1.3.0";
+        public const string Version = "1.3.1";
 
         public static string DataDir
         {

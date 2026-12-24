@@ -30,31 +30,56 @@ namespace XRNet
         public static int S(float v) { return (int)Math.Round(v * Scale); }
 
         private static readonly Dictionary<string, Font> Fonts = new Dictionary<string, Font>();
-        /// <summary>Windows 10'un DIN yazı tipi; eski sistemlerde yoksa Segoe UI.</summary>
-        private static readonly string Face = Installed("Bahnschrift") ? "Bahnschrift" : "Segoe UI";
+        // Telefondaki yazı tipleri; exe'nin içinden gelir. Her dosya ayrı koleksiyonda: GDI+ aynı aileden iki dosyayı karıştırıyor.
+        private static readonly List<PrivateFontCollection> Loaded = new List<PrivateFontCollection>(); // serbest kalırsa yazı bozulur
+        private static readonly FontFamily Body = Load("Roboto-Regular"), BodyBold = Load("Roboto-Bold"),
+            Narrow = Load("RobotoCondensed-Regular"), NarrowBold = Load("RobotoCondensed-Bold");
 
-        private static bool Installed(string name)
+        [DllImport("gdi32.dll")] private static extern IntPtr AddFontMemResourceEx(IntPtr data, int size, IntPtr reserved, out int count);
+
+        private static FontFamily Load(string name)
         {
-            using (var f = new Font(name, 9f)) return f.Name == name;
+            using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("font." + name + ".ttf"))
+            {
+                if (s == null) return new FontFamily("Segoe UI");
+                var data = new byte[s.Length];
+                s.Read(data, 0, data.Length);
+                IntPtr mem = Marshal.AllocCoTaskMem(data.Length); // GDI+ belleği kopyalamaz: süreç boyunca durur
+                Marshal.Copy(data, 0, mem, data.Length);
+                int count;
+                AddFontMemResourceEx(mem, data.Length, IntPtr.Zero, out count); // yazı kutuları GDI kullanır
+                var set = new PrivateFontCollection();
+                set.AddMemoryFont(mem, data.Length);
+                Loaded.Add(set);
+                return set.Families[0];
+            }
         }
 
-        public static Font F(float size, bool bold = false, string family = null)
+        private static Font Make(FontFamily family, float size)
         {
-            if (family == null)
-            {
-                family = Face;
-                if (bold && Installed(Face + " SemiBold")) { family = Face + " SemiBold"; bold = false; }
-            }
-            string key = family + size + bold;
+            return new Font(family, size, family.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Point);
+        }
+
+        private static Font Cached(string key, Func<Font> make)
+        {
             Font f;
-            if (!Fonts.TryGetValue(key, out f))
-            {
-                f = new Font(family, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
-                Fonts[key] = f;
-            }
+            if (!Fonts.TryGetValue(key, out f)) Fonts[key] = f = make();
             return f;
         }
-        public static Font Icons(float size) { return F(size, false, "Segoe MDL2 Assets"); }
+
+        /// <summary>Gövde yazısı.</summary>
+        public static Font F(float size, bool bold = false)
+        {
+            return Cached("b" + size + bold, () => Make(bold ? BodyBold : Body, size));
+        }
+
+        /// <summary>Dar yazı: durum, sayılar ve düğmeler (telefondaki gibi).</summary>
+        public static Font N(float size, bool bold = true)
+        {
+            return Cached("n" + size + bold, () => Make(bold ? NarrowBold : Narrow, size));
+        }
+
+        public static Font Icons(float size) { return Cached("i" + size, () => new Font("Segoe MDL2 Assets", size, FontStyle.Regular, GraphicsUnit.Point)); }
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr h, string app, string ids);
 
@@ -87,6 +112,8 @@ namespace XRNet
 
         public static void Draw(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment h = StringAlignment.Center, StringAlignment v = StringAlignment.Center)
         {
+            // Büyük yazıda ızgaraya oturtma kenarları tırtıklı gösterir
+            g.TextRenderingHint = f.SizeInPoints >= 13f ? TextRenderingHint.AntiAlias : TextRenderingHint.ClearTypeGridFit;
             using (var sf = new StringFormat { Alignment = h, LineAlignment = v, Trimming = StringTrimming.EllipsisCharacter })
             using (var b = new SolidBrush(c))
                 g.DrawString(s ?? "", f, b, r, sf);
@@ -267,7 +294,7 @@ namespace XRNet
         public NavItem(string text) { Text = text; AccessibleRole = AccessibleRole.PageTab; }
 
         /// <summary>Yazının kapladığı genişlik (çizgi bu kadar uzar).</summary>
-        public int TextWidth { get { return TextRenderer.MeasureText(Text, Theme.F(10.5f), Size.Empty, TextFormatFlags.NoPadding).Width; } }
+        public int TextWidth { get { using (var g = CreateGraphics()) return (int)Math.Ceiling(g.MeasureString(Text, Theme.F(10.5f), PointF.Empty, StringFormat.GenericTypographic).Width); } }
 
         public override bool Animate(float dt)
         {
@@ -450,7 +477,7 @@ namespace XRNet
         {
             var g = e.Graphics; Theme.Hq(g);
             string num = Empty ? "–" : value >= 100 ? value.ToString("0") : value.ToString("0.0");
-            Theme.Draw(g, num, Theme.F(50f), Empty ? Theme.Faint : Theme.Text, new RectangleF(-Theme.S(9), -Theme.S(8), Width + Theme.S(9), Theme.S(82)), StringAlignment.Near);
+            Theme.Draw(g, num, Theme.N(56f, false), Empty ? Theme.Faint : Theme.Text, new RectangleF(-Theme.S(16), -Theme.S(8), Width + Theme.S(16), Theme.S(82)), StringAlignment.Near);
             Theme.Draw(g, caption, Theme.F(10f), Theme.Muted, new RectangleF(-Theme.S(2), Theme.S(70), Width, Theme.S(22)), StringAlignment.Near);
 
             var r = new RectangleF(0, Theme.S(106), Width - 1, Height - Theme.S(112));
@@ -515,7 +542,7 @@ namespace XRNet
                         g.FillPath(b, p);
                 }
             }
-            Theme.Draw(g, Text, Theme.F(TextSize, true), Enabled ? Theme.Mix(Theme.Text, Theme.OnAmp, f) : Theme.Faint, r);
+            Theme.Draw(g, Text, Theme.N(TextSize + 1f), Enabled ? Theme.Mix(Theme.Text, Theme.OnAmp, f) : Theme.Faint, r);
             DrawFocus(g, RectangleF.Inflate(r, -Theme.S(3), -Theme.S(3)), Theme.S(10), f > 0.5f ? Theme.OnAmp : Theme.Amp);
         }
     }
@@ -979,9 +1006,9 @@ namespace XRNet
                 bodySize = Size.Ceiling(g.MeasureString(body, Theme.F(9.25f), w - Theme.S(48)));
             ClientSize = new Size(w, Theme.S(120) + bodySize.Height);
 
-            var titleLbl = new Label { Text = title, Font = Theme.F(12f, true), ForeColor = Theme.Text, AutoSize = false,
+            var titleLbl = new Label { Text = title, UseCompatibleTextRendering = true, Font = Theme.N(14f), ForeColor = Theme.Text, AutoSize = false,
                 Location = new Point(Theme.S(24), Theme.S(18)), Size = new Size(w - Theme.S(48), Theme.S(28)) };
-            var bodyLbl = new Label { Text = body, Font = Theme.F(9.25f), ForeColor = Theme.Muted, AutoSize = false,
+            var bodyLbl = new Label { Text = body, UseCompatibleTextRendering = true, Font = Theme.F(9.25f), ForeColor = Theme.Muted, AutoSize = false,
                 Location = new Point(Theme.S(24), Theme.S(52)), Size = new Size(w - Theme.S(48), bodySize.Height + Theme.S(4)) };
             var ok = new FlatButton(okText, true) { BackColor = Theme.Card, Size = new Size(Theme.S(130), Theme.S(36)) };
             ok.Location = new Point(w - Theme.S(24) - ok.Width, ClientSize.Height - Theme.S(54));

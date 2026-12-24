@@ -6,28 +6,36 @@
 <meta name="color-scheme" content="dark light">
 <title>XR Net</title>
 <link rel="icon" href="/logo.png">
+<link rel="preload" href="/fonts/Roboto-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/RobotoCondensed-Bold.ttf" as="font" type="font/ttf" crossorigin>
 <style>
 /* Tek fikir: ekranı boydan boya geçen hat ve ortasındaki şalter. Tek vurgu: hattan geçen akım (--amp); kırmızı sadece kopuk/kayıp. */
 :root{--bg:#100f0d;--field:#1a1815;--line:#2c2924;--faint:#6a6357;--muted:#aca596;--ink:#f4f0e7;--amp:#e6b34c;--gold:#e6b34c;--gold2:#c98f2b;--ongold:#1b1404;--bad:#f2836c;
 color-scheme:dark light;scrollbar-color:var(--faint) transparent;--ease:cubic-bezier(.2,.7,.2,1);--spring:cubic-bezier(.3,1.5,.5,1);--pad:clamp(20px,4vw,44px)}
 @media (prefers-color-scheme:light){:root{--bg:#f7f7f5;--field:#fff;--line:#dcdad4;--faint:#a29d92;--muted:#5e594f;--ink:#17150f;--amp:#a87400;--gold:#eab949;--gold2:#d59c2e;--bad:#b5331f}}
+/* telefondaki yazı tipleri (Roboto, Apache 2.0): gövde normal; durum, sayılar ve düğmeler dar */
+@font-face{font-family:"XR";font-weight:400;src:url(/fonts/Roboto-Regular.ttf)}
+@font-face{font-family:"XR";font-weight:700;src:url(/fonts/Roboto-Bold.ttf)}
+@font-face{font-family:"XR Dar";font-weight:400;src:url(/fonts/RobotoCondensed-Regular.ttf)}
+@font-face{font-family:"XR Dar";font-weight:700;src:url(/fonts/RobotoCondensed-Bold.ttf)}
 *{box-sizing:border-box;margin:0;padding:0}
+header strong,#st,.btn,#figs b,#num,#offline b{font-family:"XR Dar","Roboto Condensed",sans-serif}
 html,body{height:100%}
-body{background:var(--bg);color:var(--ink);font:15px/1.45 "Bahnschrift","DIN Alternate","Barlow","Roboto","Ubuntu","Cantarell","Noto Sans",sans-serif;display:flex;flex-direction:column}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "XR","Roboto","Ubuntu","Cantarell","Noto Sans",sans-serif;display:flex;flex-direction:column}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--amp);outline-offset:3px;border-radius:6px}
-h2{font-size:15px;font-weight:600;margin:30px 0 8px}
+h2{font-size:15px;font-weight:700;margin:30px 0 8px}
 .muted,.note{color:var(--muted)}
 .note{font-size:13.5px}
 .num{font-variant-numeric:tabular-nums}
 /* üst sıra */
 header{display:flex;align-items:center;gap:4px;padding:14px var(--pad) 0;flex:none}
-header strong{font-size:19px;font-weight:650;margin-right:26px;letter-spacing:.2px}
+header strong{font-size:21px;font-weight:700;margin-right:26px}
 #tabs{position:relative;display:flex}
 .nav{min-height:44px;padding:0 14px;color:var(--muted);transition:color .2s}
 .nav:hover,.nav.sel{color:var(--ink)}
-#marker{position:absolute;left:0;bottom:4px;height:2px;width:1px;background:var(--amp);transform-origin:left;transition:transform .38s var(--ease)}
+#marker{position:absolute;left:0;bottom:4px;height:2px;width:100px;background:var(--amp);transform-origin:left;transition:transform .38s var(--ease)}
 #pin{margin-left:auto;min-height:44px;color:var(--muted);transition:color .2s}
 #pin:hover,#pin[aria-pressed=true]{color:var(--ink)}
 main{flex:1;overflow:hidden auto;min-height:0;--dir:1}
@@ -36,29 +44,29 @@ main{flex:1;overflow:hidden auto;min-height:0;--dir:1}
 @keyframes page{from{opacity:0;transform:translateX(calc(var(--dir)*28px))}}
 @keyframes swap{from{opacity:0;transform:translateY(.45em)}}
 .swap{animation:swap .3s var(--ease)}
-.btn{min-height:44px;padding:0 20px;border-radius:13px;border:1px solid var(--line);transition:transform .16s var(--ease),border-color .2s,background .2s,color .2s}
+.btn{color:var(--ink);min-height:44px;padding:0 20px;font-size:17px;font-weight:700;border-radius:13px;border:1px solid var(--line);transition:transform .16s var(--ease),border-color .2s,background .2s,color .2s}
 .btn:hover{border-color:var(--faint)}
 .btn:active{transform:scale(.965)}
-.btn.pri{border-color:transparent;color:var(--ongold);font-weight:600;background:linear-gradient(var(--gold),var(--gold2))}
+.btn.pri{border-color:transparent;color:var(--ongold);background:linear-gradient(var(--gold),var(--gold2))}
 .btn.pri:hover{filter:brightness(1.07)}
 .btn:disabled{opacity:.5;cursor:default}
 /* bağlantı */
 #access{max-width:none;padding:22px 0 34px}
-#top{display:flex;align-items:flex-end;gap:24px;padding:0 var(--pad)}
-#top>div{flex:1;min-width:0}
-#st{font-size:clamp(34px,5.4vw,54px);line-height:1.08;font-weight:600;letter-spacing:-.8px;transition:color .3s}
+#top{padding:0 var(--pad)}
+#st{font-size:clamp(46px,6vw,62px);line-height:1.06;font-weight:700;letter-spacing:-.8px;transition:color .3s}
 #sub{color:var(--muted);font-size:16px;margin-top:5px;min-height:24px}
-#go{min-width:172px;min-height:54px;font-size:18px;border-radius:16px}
+#go{width:min(100%,340px);min-height:60px;font-size:21px;border-radius:19px;pointer-events:auto}
 #hat{display:block;width:100%;height:clamp(170px,30vh,270px);cursor:pointer;touch-action:manipulation}
-#ends{display:flex;justify-content:space-between;padding:0 var(--pad);margin-top:-34px;position:relative;pointer-events:none;color:var(--muted);font-size:14px}
-#ends b{display:block;color:var(--ink);font-weight:500;font-size:15px}
+/* telefondaki sıra: hat, altında büyük düğme; iki yanında hattın uçları */
+#ends{display:grid;grid-template-columns:1fr minmax(0,340px) 1fr;align-items:center;gap:16px;padding:0 var(--pad);margin-top:-30px;position:relative;pointer-events:none;color:var(--muted);font-size:14px}
+#ends b{display:block;color:var(--ink);font-weight:700;font-size:15px}
 #ends div:last-child{text-align:right}
 #cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:0 clamp(28px,6vw,84px);padding:30px var(--pad) 0;max-width:1240px;margin:0 auto}
 #cols h2{margin-top:0}
 #figs{display:flex;gap:34px}
 #figs div{min-width:92px}
-#figs b{display:block;font-size:32px;line-height:1.1;font-weight:500;letter-spacing:-.4px}
-#figs small{font-size:17px;color:var(--muted);font-weight:400;letter-spacing:0;margin-left:3px}
+#figs b{display:block;font-size:37px;line-height:1.1;font-weight:700;letter-spacing:-.4px}
+#figs small{font-family:"XR",sans-serif;font-size:16px;color:var(--muted);font-weight:400;letter-spacing:0;margin-left:3px}
 #strip{display:block;width:100%;height:66px;margin:14px 0 6px}
 .kv{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}
 .kv:last-of-type{border:0}
@@ -84,13 +92,13 @@ linear-gradient(currentColor,currentColor) 0 15.75px/7px 2.5px no-repeat,linear-
 /* hız */
 #boostgrid{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:clamp(28px,5vw,64px);align-items:start}
 #speed{position:sticky;top:0}
-#num{font-size:76px;line-height:1;font-weight:500;letter-spacing:-2.4px}
+#num{font-size:92px;line-height:1;font-weight:400;letter-spacing:-3px}
 #num.idle{color:var(--faint)}
 #trace{display:block;width:100%;height:150px;margin:18px 0 8px}
 #speedbtn{width:100%;min-height:50px;margin:16px 0 8px}
 .tw{border-bottom:1px solid var(--line);padding:5px 0}
 .tw:last-child{border:0}
-.tw b{font-weight:500;display:block}
+.tw b{font-weight:400;display:block}
 .tw small{color:var(--muted);font-size:13.5px;display:block}
 .badge{font-size:13.5px;color:var(--muted);flex:none}
 .badge.err{color:var(--bad)}
@@ -117,7 +125,7 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
 #offline.show{display:grid}
 #offline b{font-size:24px}
 @media (max-width:760px){#cols,#boostgrid{grid-template-columns:minmax(0,1fr)}#cols>*+*{margin-top:30px}#speed{position:static}header{flex-wrap:wrap}header strong{margin-right:auto}#tabs{order:3;width:100%;overflow:auto}.nav:first-child{padding-left:0}}
-@media (max-width:560px){#top{display:block}#go{width:100%;margin-top:16px}}
+@media (max-width:760px){#ends{grid-template-columns:1fr 1fr}#go{order:3;grid-column:1/-1;width:100%}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -137,10 +145,9 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
   <section class="page show" id="access">
     <div id="top">
       <div role="status"><div id="st">Kapalı</div><div id="sub">Engelli siteler açılmaz</div></div>
-      <button class="btn pri" id="go">Aç</button>
     </div>
     <canvas id="hat" aria-hidden="true"></canvas>
-    <div id="ends"><div><b>Bu bilgisayar</b><span id="prof">hazır</span></div><div><b id="isp">Sağlayıcı</b><span>internet</span></div></div>
+    <div id="ends"><div><b>Bu bilgisayar</b><span id="prof">hazır</span></div><button class="btn pri" id="go">Aç</button><div><b id="isp">Sağlayıcı</b><span>internet</span></div></div>
     <div id="cols">
       <div>
         <h2>Hat, son bir dakika</h2>
@@ -252,7 +259,7 @@ function fit(cv){const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
 
 // ---------- sayfalar
 const navs=[...document.querySelectorAll(".nav")];
-function mark(b){const l=b===navs[0]?parseFloat(getComputedStyle(b).paddingLeft):14;$("#marker").style.transform=`translateX(${b.offsetLeft+l}px) scaleX(${b.offsetWidth-l-14})`}
+function mark(b){const l=b===navs[0]?parseFloat(getComputedStyle(b).paddingLeft):14;$("#marker").style.transform=`translateX(${b.offsetLeft+l}px) scaleX(${(b.offsetWidth-l-14)/100})`}
 navs.forEach((b,i)=>b.onclick=()=>{
   const from=navs.findIndex(x=>x.classList.contains("sel"));if(from===i)return;
   navs.forEach(x=>{const on=x===b;x.classList.toggle("sel",on);if(on)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
@@ -369,6 +376,7 @@ function drawTrace(){
     for(let i=1;i<v.length;i++){const m=(x(i-1)+x(i))/2;cx.bezierCurveTo(m,y(i-1),m,y(i),x(i),y(i))}
     cx.stroke();cx.beginPath();cx.arc(x(v.length-1),y(v.length-1),4.5,0,7);cx.fill()}
 }
+new ResizeObserver(()=>mark(navs.find(x=>x.classList.contains("sel")))).observe($("#tabs")); // yazı tipi gelince sekmeler genişler
 addEventListener("resize",()=>{if(page==="boost")drawTrace();if(page==="access"){hat.draw();strip.wake()}mark(navs.find(x=>x.classList.contains("sel")))});
 $("#speedbtn").onclick=()=>act(S&&S.speed.running?"speed_stop":"speed_start");
 function renderSpeed(s){

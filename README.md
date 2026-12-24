@@ -49,6 +49,7 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 - **Kayıp vermez, veriyorsa gösterir.** Pencerede son bir dakikanın gerçek gecikmesi ve paket kaybı durur. Bağlantı geciktiğinde çalışan bağlantı kesilmez, yedek yöntem onunla yarışır.
 - **Kendini toparlar.** Açıkken bağlantıyı düzenli kontrol eder. İnternet gidip gelirse, bilgisayar uykudan dönerse ya da DNS takılırsa kendiliğinden düzeltir; Wi-Fi geç bağlansa bile gelince otomatik açılır.
 - **Roblox görselleri yüklenir.** Oyun simgeleri ve avatarlar (`rbxcdn.com`), bazı DNS sunucuları bu adı eksik çözdüğü için boş kalabiliyordu; XR Net eksik cevap veren sunucuyu kullanmaz.
+- **Kolay güncellenir.** Windows'ta yeni `XRNet.exe`'yi açman yeter: arkada çalışan eski sürüm kapanır, yenisi yerine geçer ve bağlantı sürer.
 - **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
 - **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
 - **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.

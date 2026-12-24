@@ -62,9 +62,10 @@ namespace XRNet
                 return 2;
             }
 
-            bool created;
+            bool created, resume = false;
             using (var mutex = new Mutex(true, MutexName, out created))
             {
+                if (!created) created = ReplaceOlder(mutex, out resume);
                 if (!created)
                 {
                     // Zaten açık (ör. başlangıçta tepside): pencereyi öne getir. Ön plan iznini kullanıcının
@@ -73,9 +74,9 @@ namespace XRNet
                     try { using (var ev = EventWaitHandle.OpenExisting(ShowEventName)) ev.Set(); } catch { }
                     return 0;
                 }
-                Log.Info("XR Net başladı{0}", tray ? " (tepside)" : "");
+                Log.Info("XR Net {0} başladı{1}", AppPaths.Version, tray ? " (tepside)" : "");
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
-                using (var form = new MainForm(tray, false))
+                using (var form = new MainForm(tray, false, resume))
                 {
                     var listener = new Thread(() =>
                     {
@@ -92,6 +93,23 @@ namespace XRNet
                 GC.KeepAlive(mutex);
             }
             return 0;
+        }
+
+        /// <summary>Çalışan kopya daha eskiyse onu kapatıp kilidi devralır. resume: eskisi bağlıydı.</summary>
+        private static bool ReplaceOlder(Mutex mutex, out bool resume)
+        {
+            resume = false;
+            var older = Takeover.OlderCopies();
+            if (older.Count == 0) return false;
+            resume = Takeover.WasConnected();
+            foreach (var old in older)
+                using (old)
+                {
+                    Log.Info("Eski sürüm kapatılıyor, yerine {0} geçiyor", AppPaths.Version);
+                    if (!Takeover.Close(old)) return false;
+                }
+            try { return mutex.WaitOne(5000); }
+            catch (AbandonedMutexException) { return true; } // eski kopya kilidi bırakmadan kapandı; kilit artık bizde
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -350,6 +368,13 @@ namespace XRNet
             sb.AppendLine("INFO 64 bit Windows: " + Environment.Is64BitOperatingSystem + ", 64 bit süreç: " + Environment.Is64BitProcess + ", ARM: " + DpiEngine.IsArmWindows());
             check(Environment.Is64BitProcess == Environment.Is64BitOperatingSystem, "Süreç mimarisi işletim sistemiyle aynı");
             check(!string.IsNullOrEmpty(TweakManager.TcpValue("AutoTuningLevelLocal")), "PowerShell TCP okuma -> " + TweakManager.TcpValue("AutoTuningLevelLocal"));
+
+            // Güncelleme: çalışan kopyanın eski olduğu sürüm numarasından anlaşılır
+            var self = System.Reflection.Assembly.GetExecutingAssembly();
+            var mine = self.GetName().Version;
+            check(mine.ToString(3) == AppPaths.Version, "Exe'nin sürüm bilgisi -> " + mine);
+            check(!Takeover.IsOlder(self.Location, mine) && Takeover.IsOlder(self.Location, new Version(99, 0)), "Eski kopya ayırt ediliyor");
+            check(Theme.F(9f).Name == "Roboto" && Theme.N(9f).Name.StartsWith("Roboto Condensed"), "Yazı tipleri exe'den yüklendi -> " + Theme.F(9f).Name + ", " + Theme.N(9f).Name);
 
             sb.AppendLine("INFO Başlangıç görevi var mı: " + Startup.IsPinned());
             sb.AppendLine(fails == 0 ? "SONUÇ: TÜMÜ GEÇTİ" : "SONUÇ: " + fails + " HATA");

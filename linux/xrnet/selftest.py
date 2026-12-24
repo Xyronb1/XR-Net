@@ -596,6 +596,9 @@ def api_test():
         check(call("/api/bilinmeyen", {})[0] == 404, "Bilinmeyen islem")
         code, page = call("/", token=None)
         check(code == 200 and b"XR Net" in page, "Arayuz sayfasi sunuluyor")
+        fonts = [p for p in server.STATIC if p.startswith("/fonts/")]
+        check(len(fonts) == 4 and all(call(p, token=None)[1][:4] == b"\0\1\0\0" and p.encode() in page for p in fonts),
+              "Yazi tipleri sunuluyor ve sayfa onlari kullaniyor")
     finally:
         srv.shutdown()
         srv.server_close()

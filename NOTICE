@@ -4,3 +4,6 @@ Copyright 2026 Xyron
 XR Net'in Windows surumu, vendor/ klasorundeki ucuncu taraf bilesenleri kendi
 lisanslariyla birlikte dagitir (GoodbyeDPI: Apache 2.0, WinDivert: LGPL 3.0 /
 GPL 2.0). Lisans metinleri: vendor/gdpi/licenses
+
+assets/fonts/ ve linux/xrnet/web/fonts/ klasorlerindeki Roboto yazi tipleri:
+Copyright 2011 Google Inc., Apache License 2.0 (degistirilmeden kullanildi).

@@ -31,6 +31,7 @@ $manifest = Join-Path $env:TEMP "xrnet-$level.manifest"
 (Get-Content (Join-Path $root 'src\app.manifest') -Raw -Encoding UTF8).Replace('__LEVEL__', $level) |
     Set-Content -Path $manifest -Encoding UTF8
 
+$fonts = Get-ChildItem (Join-Path $root 'assets\fonts') -Filter *.ttf | ForEach-Object { "/resource:`"$($_.FullName)`",font.$($_.Name)" }
 $sources = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { '"' + $_.FullName + '"' }
 $cscArgs = @(
     '/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001', '/warn:4',
@@ -47,7 +48,7 @@ $cscArgs = @(
     "/resource:`"$gdpi32\WinDivert32.sys`",gdpi32.WinDivert32.sys",
     "/resource:`"$(Join-Path $root 'assets\logo.ico')`",app.logo.ico",
     "/resource:`"$(Join-Path $root 'assets\logo256.png')`",app.logo256.png"
-) + $sources
+) + $fonts + $sources
 
 & $csc @cscArgs
 $code = $LASTEXITCODE

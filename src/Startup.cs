@@ -67,6 +67,9 @@ namespace XRNet
             {
                 if (File.Exists(target))
                 {
+                    // Eski bir exe açıldıysa kurulu yeni sürümün üstüne yazma
+                    var mine = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                    if (System.Reflection.AssemblyName.GetAssemblyName(target).Version > mine) return;
                     var a = new FileInfo(current); var b = new FileInfo(target);
                     if (a.Length == b.Length && SameBytes(current, target)) return;
                 }

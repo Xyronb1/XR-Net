@@ -21,7 +21,7 @@ namespace XRNet
     {
         public const string AppName = "XR Net";
         public const string ExeName = "XRNet.exe";
-        public const string Version = "1.3.1";
+        public const string Version = "1.3.2";
 
         public static string DataDir
         {

@@ -87,51 +87,58 @@ namespace XRNet
         /// </summary>
         public static bool ActiveIsComplete() { return IsComplete(Redirected); }
 
+        /// <summary>
+        /// Her sorgu kendi soketinden gider: GoodbyeDPI yönlendirdiği sorgunun kaynak portunu ilk cevapta unutur, aynı porttan
+        /// giden diğer sorguların cevabını atar. Tek soketle sağlam DNS hep eksik görünüyor, bekçi boşuna sunucu değiştiriyordu.
+        /// </summary>
         private static Dictionary<DnsServer, int> Ask(DnsServer[] servers)
         {
             var score = new Dictionary<DnsServer, int>();
-            var waiting = new Dictionary<int, DnsServer>(); // sorgu kimliği -> sunucu
+            var waiting = new Dictionary<Socket, KeyValuePair<DnsServer, int>>(); // soket -> sunucu, sorgu kimliği
             var clock = Stopwatch.StartNew();
             try
             {
-                using (var sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
-                {
-                    sock.Bind(new IPEndPoint(IPAddress.Any, 0));
-                    int id = new Random().Next(1, 60000);
-                    foreach (var s in servers)
-                        foreach (var name in Names)
-                        {
-                            waiting[++id] = s;
-                            try { sock.SendTo(BuildQuery(name, id), new IPEndPoint(IPAddress.Parse(s.V4), s.Port)); }
-                            catch (SocketException) { waiting.Remove(id); }
-                        }
-                    var buf = new byte[4096];
-                    while (waiting.Count > 0)
+                int id = new Random().Next(1, 60000);
+                foreach (var s in servers)
+                    foreach (var name in Names)
                     {
-                        int left = WaitMs - (int)clock.ElapsedMilliseconds;
-                        if (left <= 0) break;
-                        sock.ReceiveTimeout = left;
+                        var sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                        waiting[sock] = new KeyValuePair<DnsServer, int>(s, ++id);
+                        try { sock.SendTo(BuildQuery(name, id), new IPEndPoint(IPAddress.Parse(s.V4), s.Port)); }
+                        catch (SocketException) { Drop(waiting, sock); }
+                    }
+                var buf = new byte[4096];
+                while (waiting.Count > 0)
+                {
+                    int left = WaitMs - (int)clock.ElapsedMilliseconds;
+                    if (left <= 0) break;
+                    var ready = new List<Socket>(waiting.Keys);
+                    Socket.Select(ready, null, null, left * 1000);
+                    foreach (var sock in ready)
+                    {
+                        var asked = waiting[sock];
                         EndPoint from = new IPEndPoint(IPAddress.Any, 0);
                         int n;
                         try { n = sock.ReceiveFrom(buf, ref from); }
-                        catch (SocketException e)
-                        {
-                            if (e.SocketErrorCode == SocketError.TimedOut) break;
-                            continue; // bir sunucunun "port kapalı" cevabı diğerlerini etkilemesin
-                        }
-                        DnsServer s;
-                        int rid = n >= 12 ? (buf[0] << 8) | buf[1] : -1;
-                        if (!waiting.TryGetValue(rid, out s) || !((IPEndPoint)from).Address.Equals(IPAddress.Parse(s.V4))) continue;
-                        waiting.Remove(rid);
+                        catch (SocketException) { Drop(waiting, sock); continue; } // "port kapalı" cevabı: bu sorgu düştü
+                        if (n < 12 || ((buf[0] << 8) | buf[1]) != asked.Value || !((IPEndPoint)from).Address.Equals(IPAddress.Parse(asked.Key.V4))) continue;
+                        Drop(waiting, sock);
                         int have;
-                        score.TryGetValue(s, out have);
-                        score[s] = have + (HasAddress(buf, n) ? 1 : 0);
-                        if (s == servers[0] && score[s] == Names.Length) break; // ilk tercih tam: diğerlerini bekleme
+                        score.TryGetValue(asked.Key, out have);
+                        score[asked.Key] = have + (HasAddress(buf, n) ? 1 : 0);
+                        if (asked.Key == servers[0] && score[servers[0]] == Names.Length) return score; // ilk tercih tam: diğerlerini bekleme
                     }
                 }
             }
             catch (SocketException) { }
+            finally { foreach (var sock in waiting.Keys) sock.Dispose(); }
             return score;
+        }
+
+        private static void Drop(Dictionary<Socket, KeyValuePair<DnsServer, int>> waiting, Socket sock)
+        {
+            waiting.Remove(sock);
+            sock.Dispose();
         }
 
         internal static byte[] BuildQuery(string name, int id)

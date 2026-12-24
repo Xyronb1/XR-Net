@@ -18,8 +18,12 @@ namespace XRNet
     {
         private const int QueryEndSession = 0x11, EndSession = 0x16;
         private const int CloseWaitMs = 8000;
+        private const int QueryLimitedInformation = 0x1000;
 
         private delegate bool EnumProc(IntPtr window, IntPtr arg);
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(int access, bool inherit, int processId);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr arg);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
@@ -51,11 +55,20 @@ namespace XRNet
             catch (Exception ex) { Log.Info("Sürüm okunamadı: {0} ({1})", path, ex.Message); return false; }
         }
 
+        /// <summary>
+        /// Çalışan dosyanın şu anki yolu. MainModule açılıştaki yolu söyler: dosya taşınıp yerine yenisi konduysa yeni sürümü gösterirdi.
+        /// </summary>
         private static string PathOf(Process p)
         {
-            try { return p.MainModule.FileName; }
-            catch (System.ComponentModel.Win32Exception) { return null; }
-            catch (InvalidOperationException) { return null; }
+            IntPtr handle = OpenProcess(QueryLimitedInformation, false, p.Id);
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                var path = new StringBuilder(1024);
+                int size = path.Capacity;
+                return QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+            }
+            finally { CloseHandle(handle); }
         }
 
         /// <summary>Eski kopyayı düzgünce kapatır; cevap vermezse sonlandırır. Kapandıysa true.</summary>

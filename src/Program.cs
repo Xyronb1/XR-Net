@@ -2,6 +2,7 @@
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -368,6 +369,33 @@ namespace XRNet
             sb.AppendLine("INFO 64 bit Windows: " + Environment.Is64BitOperatingSystem + ", 64 bit süreç: " + Environment.Is64BitProcess + ", ARM: " + DpiEngine.IsArmWindows());
             check(Environment.Is64BitProcess == Environment.Is64BitOperatingSystem, "Süreç mimarisi işletim sistemiyle aynı");
             check(!string.IsNullOrEmpty(TweakManager.TcpValue("AutoTuningLevelLocal")), "PowerShell TCP okuma -> " + TweakManager.TcpValue("AutoTuningLevelLocal"));
+
+            // GoodbyeDPI her kaynak porttan sadece ilk cevabı geçirir; DNS kontrolü buna rağmen tam görmeli
+            using (var once = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            {
+                var seen = new System.Collections.Generic.HashSet<int>();
+                var fake = new Thread(() =>
+                {
+                    var from = new IPEndPoint(IPAddress.Any, 0);
+                    try
+                    {
+                        while (true)
+                        {
+                            var ask = once.Receive(ref from);
+                            if (!seen.Add(from.Port)) continue;
+                            ask[2] = 0x81; ask[3] = 0x80; ask[7] = 1;
+                            var answer = ask.Concat(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 9, 9, 9, 9 }).ToArray();
+                            once.Send(answer, answer.Length, from);
+                        }
+                    }
+                    catch (SocketException) { }
+                    catch (ObjectDisposedException) { }
+                }) { IsBackground = true };
+                fake.Start();
+                var local = new DnsServer("yerel", "127.0.0.1", "::1", ((IPEndPoint)once.Client.LocalEndPoint).Port);
+                sb.AppendLine("INFO Şu an kullanılan DNS tam mı: " + DnsPicker.ActiveIsComplete());
+                check(DnsPicker.IsComplete(local) && DnsPicker.IsComplete(local), "DNS kontrolü GoodbyeDPI'ın port kuralında yanılmıyor");
+            }
 
             // Güncelleme: çalışan kopyanın eski olduğu sürüm numarasından anlaşılır
             var self = System.Reflection.Assembly.GetExecutingAssembly();

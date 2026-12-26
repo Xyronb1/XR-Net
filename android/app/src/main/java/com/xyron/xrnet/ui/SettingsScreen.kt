@@ -7,14 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,10 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.xyron.xrnet.Background
 import com.xyron.xrnet.Device
@@ -71,8 +62,6 @@ fun SettingsScreen(actions: Actions) {
         Spacer(Modifier.height(34.dp))
         Method(prefs, s.engaged)
         Spacer(Modifier.height(34.dp))
-        Targets(prefs)
-        Spacer(Modifier.height(34.dp))
         Text("XR Net ${XrState.version(ctx)}", style = Type.small, color = C.muted)
     }
 }
@@ -97,30 +86,5 @@ private fun Method(prefs: Prefs, engaged: Boolean) {
     }
     AnimatedVisibility(changed && engaged) {
         Text("Kapatıp açınca geçerli olur.", style = Type.small, color = C.muted, modifier = Modifier.padding(top = 8.dp))
-    }
-}
-
-@Composable
-private fun Targets(prefs: Prefs) {
-    var targets by remember { mutableStateOf(prefs.targets) }
-    val focus = LocalFocusManager.current
-    Column {
-        OutlinedTextField(
-            value = targets,
-            onValueChange = { targets = it; prefs.targets = it },
-            label = { Text("Sende açılmayan siteler") },
-            supportingText = { Text("Bağlantı bu sitelerle denenir. Virgülle ayır, en fazla 6.", style = Type.small) },
-            singleLine = true,
-            shape = ButtonShape,
-            textStyle = Type.body,
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = C.ink, unfocusedTextColor = C.ink, focusedBorderColor = C.amp, unfocusedBorderColor = C.faint,
-                focusedLabelColor = C.ink, unfocusedLabelColor = C.muted, cursorColor = C.amp,
-                focusedSupportingTextColor = C.muted, unfocusedSupportingTextColor = C.muted,
-            ),
-        )
     }
 }

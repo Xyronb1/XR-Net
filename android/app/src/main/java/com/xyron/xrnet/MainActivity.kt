@@ -49,7 +49,6 @@ import androidx.core.view.WindowCompat
 import com.xyron.xrnet.ui.AccessScreen
 import com.xyron.xrnet.ui.Actions
 import com.xyron.xrnet.ui.C
-import com.xyron.xrnet.ui.LogScreen
 import com.xyron.xrnet.ui.SettingsScreen
 import com.xyron.xrnet.ui.SpeedScreen
 import com.xyron.xrnet.ui.Tabs
@@ -219,7 +218,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val TABS = listOf("Bağlantı", "Hız", "Ayarlar", "Günlük")
+private val TABS = listOf("Bağlantı", "Hız", "Ayarlar")
 
 @Composable
 private fun App(actions: Actions) {
@@ -245,8 +244,7 @@ private fun App(actions: Actions) {
         ) { t ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 val frame = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 22.dp)
-                if (t == 3) LogScreen(frame.padding(top = 26.dp))
-                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.padding(top = 26.dp, bottom = 36.dp), contentAlignment = Alignment.TopCenter) {
                         when (t) {
                             0 -> AccessScreen(actions, frame)

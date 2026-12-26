@@ -348,8 +348,6 @@ def status(args):
     print("%s - %s" % (e["status"], e["sub"]))
     if e.get("profile"):
         print("Profil: %s (%s)" % (e["profile"]["name"], e["profile"]["method"]))
-    for r in e.get("results", []):
-        print("  %s %s %s" % ("+" if r["ok"] else "x", r["host"], "" if r["ok"] else r["detail"]))
     return EXIT_OK if e["state"] != "error" else EXIT_ERR
 
 

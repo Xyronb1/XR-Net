@@ -172,7 +172,7 @@ class Engine(object):
             return
         self._isp_lookup()
         self.watch_ok = 0
-        targets = common.parse_hosts(cfg.get("targets") or [], 6) or list(common.DEFAULT_TARGETS)
+        targets = list(common.DEFAULT_TARGETS)
         hosts = [common.CONTROL_HOST] + targets
         key = ",".join(targets)
         manual = cfg.get("mode") != "auto"
@@ -261,7 +261,7 @@ class Engine(object):
     def _watch_probe(self, run):
         """Kontrol sitesi + hedefler; her site proxy'nin o an kullandigi yontemle denenir."""
         cfg = self._cfg()
-        targets = common.parse_hosts(cfg.get("targets") or [], 6) or list(common.DEFAULT_TARGETS)
+        targets = list(common.DEFAULT_TARGETS)
         up = self.upstreams_for(run, cfg)
         learned = self.proxy.site_methods if self.proxy else {}
         return probe.probe_all([common.CONTROL_HOST] + targets, run.method, up, WATCH_TIMEOUT,
@@ -339,8 +339,7 @@ class Engine(object):
                 elif partial >= PARTIAL_PATIENCE:
                     # Ayar calisiyor, sorun buyuk ihtimalle sitede: calisan baglantilari bozma
                     partial, self.watch_ok, wait = 0, ok, WATCH_OK
-                    self._show(gen, "Kısmen açık", "%d/%d test sitesi açık · %s cevap vermiyor" % (
-                        ok, total, ", ".join(r.host for r in res[1:] if not r.ok)), res[1:])
+                    self._show(gen, "Kısmen açık", "%d/%d test sitesi açık" % (ok, total), res[1:])
             else:
                 fails += 1
                 log("Bekçi: sorun %d/3: %s", fails, why)

@@ -1,20 +1,20 @@
 {
   "windows": [
+    "Günlük sekmesi ve site listesi kaldırıldı, ekran sadeleşti",
     "Silinen ya da bozulan dosyalarını kendi içinden onarıyor",
-    "Hata mesajları sadeleşti, ne yapacağın yazıyor",
     "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
     "Kendini güncelliyor; siyah üstüne beyaz yeni görünüm"
   ],
   "linux": [
+    "Günlük sekmesi ve site listesi kaldırıldı, ekran sadeleşti",
+    "Hattaki nokta ve şalter animasyonunun donması düzeldi",
     "Program kendini günceller: Güncelle'ye bas ya da xrnet update yaz",
-    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
-    "Güvenlik duvarı kuralları silinirse erişim kendiliğinden toparlanıyor",
-    "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"
+    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme"
   ],
   "android": [
+    "Günlük sekmesi ve site listesi kaldırıldı, ekran sadeleşti",
     "Kendini güncelleme Android 5, 6 ve 7'de de çalışıyor",
     "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
-    "Gereken izinler ilk açılışta sırayla istenir",
     "Hattaki nokta yavaş ve akıcı, görünüm siyah üstüne beyaz"
   ]
 }

@@ -193,11 +193,6 @@ class App(object):
             if not s:
                 return "site listesi boş olamaz"
             new["sites"] = s
-        if "targets" in cfg:
-            t = common.parse_hosts(cfg["targets"], 6)
-            if not t:
-                return "en az bir test sitesi gir (örnek: discord.com)"
-            new["targets"] = t
         with self.store.lock:
             self.store.config.update(new)
             self.store.save_config()

@@ -2,6 +2,7 @@
 import errno
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -606,6 +607,9 @@ def api_test():
         check(call("/api/state", token=None)[0] == 401, "Belirtecsiz istek reddedildi")
         check(call("/api/state", token="yanlis")[0] == 401, "Yanlis belirtec reddedildi")
         check(call("/api/state", host="evil.com:%d" % port)[0] == 403, "Yabanci Host reddedildi (rebinding)")
+        page = call("/")[1].decode("utf-8")
+        # Hattaki noktanin izi bu renklerin sonuna saydamlik ekler: kisa yazim (#fff) cizimi durdurur
+        check(all(re.search(r"--%s:#[0-9a-f]{6};" % n, page) for n in ("ink", "bad")), "Arayuz renkleri 6 haneli")
         code, _ = call("/api/config", {"config": {"dns": "custom", "dns_custom": "1.2.3"}})
         check(code == 400, "Gecersiz DNS ayari reddedildi")
         code, _ = call("/api/config", {"config": {"mode": "profile", "profile": "tr-dis", "sites": "discord.com x"}})

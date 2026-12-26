@@ -53,7 +53,7 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 - **Kendini günceller.** Yeni sürüm çıkınca haber verir; **Güncelle**'ye basınca indirir, imzasını doğrular, kurar ve bağlantıyı kaldığı yerden sürdürür.
 - **Hızlandırır.** Windows ve Linux için ayrı ayrı seçilmiş, ağ performansına en çok etki eden 35'er genel ayar. Her biri tek tıkla uygulanır ve geri alınır.
 - **İz bırakmaz.** Değiştirilen her ayarın eski değeri yedeklenir; "Geri al" ile sistem ilk haline döner.
-- **Türkçe.** Arayüz, günlük ve hata mesajları baştan sona Türkçe.
+- **Türkçe.** Arayüz ve hata mesajları baştan sona Türkçe.
 
 <br />
 
@@ -63,7 +63,7 @@ Erişim engellerini aşan araçlar genelde bir klasör dolusu `.bat` dosyası, a
 
 <table>
 <tr>
-<td width="50%"><img src="assets/readme/windows-erisim.png" alt="Windows: erişim açık" /><p align="center"><sub><b>Bağlantı</b>: tek tuş, hattın gecikmesi ve kaybı, test siteleri</sub></p></td>
+<td width="50%"><img src="assets/readme/windows-erisim.png" alt="Windows: erişim açık" /><p align="center"><sub><b>Bağlantı</b>: tek tuş, hattın gecikmesi ve kaybı</sub></p></td>
 <td width="50%"><img src="assets/readme/windows-hizlandir.png" alt="Windows: hızlandırma ayarları" /><p align="center"><sub><b>Hız</b>: hız testi ve 35 ağ ayarı</sub></p></td>
 </tr>
 <tr>
@@ -272,7 +272,6 @@ XR Net açılışta ve çalışırken saatte bir yeni sürüme bakar. Yeni sür�
 | Ne yapmak istiyorsun? | Nasıl? |
 |---|---|
 | Erişimi aç / kapat | **Aç** düğmesine ya da şaltere bas |
-| Başka siteler de açılsın | **Sende açılmayan siteler** kutusuna ekle (virgülle ayır), **Kaydet** |
 | Pencereyi gizle | Sağ üstteki **X**: uygulama kapanmaz, sağ alttaki gizli simgelere (^) iner |
 | Açılışta başlamasın | Üstteki **Başlangıçta sabit** yazısına tıkla |
 | İnterneti hızlandır | **Hız** → **Hepsini uygula** |
@@ -305,10 +304,8 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Telefon açılınca başlasın | **Ayarlar → Telefon açılınca başlat** |
 | Durumu gör | Açıkken bildirimde **DPI açık** ve kullanılan yöntem yazar; **Kapat** düğmesiyle kapatılır |
 | Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
-| Başka siteler de denensin | **Ayarlar → Sende açılmayan siteler** kutusuna yaz (virgülle ayır) |
 | Yöntemi elle seç | **Ayarlar → Yöntem**: **Otomatik seç** kapatılınca liste açılır; varsayılan otomatik çalışanı kendisi bulur |
 | Hızını ölç | **Hız** sekmesi → **Hızı ölç** (gecikme, dalgalanma, indirme, yükleme) |
-| Ne olduğunu gör | **Günlük** sekmesi |
 
 **Site bazında otomatik deneme:** Bir site açılmazsa (bağlantı sıfırlanır, cevap gelmez ya da sunucu isteği reddederse) XR Net o bağlantıyı anında başka bir yöntemle yeniden dener ve o site için çalışan yöntemi hatırlar; aynı siteye sonraki girişler doğrudan açılır. Wi-Fi'de ve mobil veride aynı şekilde çalışır; ağ değişince hafıza sıfırlanır. Yöntemler arasında **OOB** (TCP acil baytı) teknikleri de var.
 
@@ -462,7 +459,7 @@ Hayır. Trafiğin hiçbir aracı sunucuya gitmez; doğrudan sitenin kendisine ba
 <details>
 <summary><b>Hangi siteler açılır?</b></summary>
 <br />
-DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. Varsayılan test siteleri <code>discord.com</code> ve <code>roblox.com</code>'dur; açılmasını istediğin diğer siteleri <b>Sende açılmayan siteler</b> kutusuna ekleyebilirsin. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
+DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. XR Net bağlantıyı <code>discord.com</code> ve <code>roblox.com</code> ile dener. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
 </details>
 
 <details>
@@ -480,7 +477,7 @@ Hayır. Ayarların hepsi işletim sisteminin resmi olarak desteklediği ağ ayar
 <details>
 <summary><b>Hiçbir profil çalışmazsa ne yapmalıyım?</b></summary>
 <br />
-<b>Günlük</b> ekranı hangi profilin neden başarısız olduğunu yazar. Linux'ta <code>xrnet selftest --live</code> tüm profilleri sırayla dener. Sonucu <a href="../../issues/new">hata kaydı</a> olarak paylaşırsan senin sağlayıcına uygun bir profil eklenebilir.
+Hangi profilin neden başarısız olduğu Windows'ta <code>C:\ProgramData\XRNet\log.txt</code>, Linux'ta <code>/var/log/xrnet.log</code> dosyasında yazar. Linux'ta <code>xrnet selftest --live</code> tüm profilleri sırayla dener. Sonucu <a href="../../issues/new">hata kaydı</a> olarak paylaşırsan senin sağlayıcına uygun bir profil eklenebilir.
 </details>
 
 <details>

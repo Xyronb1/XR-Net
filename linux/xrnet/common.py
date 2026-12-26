@@ -64,7 +64,6 @@ DEFAULT_CONFIG = {
     "quic_block": True,
     "list_only": True,         # sadece listedeki sitelere uygula (oneri: acik)
     "sites": list(DEFAULT_SITES),
-    "targets": list(DEFAULT_TARGETS),
     "autostart": True,         # bilgisayar acilinca erisimi otomatik ac
 }
 

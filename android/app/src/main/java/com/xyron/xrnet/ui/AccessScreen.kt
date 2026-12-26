@@ -48,7 +48,6 @@ import com.xyron.xrnet.Phase
 import com.xyron.xrnet.Prefs
 import com.xyron.xrnet.UiState
 import com.xyron.xrnet.XrState
-import com.xyron.xrnet.core.Prober
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -61,7 +60,7 @@ class Actions(
     val addWidget: ((String) -> Unit) -> Unit,
 )
 
-/** Durum, hat, dugme; altinda hattin olculen hali ve siteler. [side]: govde metninin yan boslugu, hat kenardan kenara gider. */
+/** Durum, hat, dugme; altinda hattin olculen hali. [side]: govde metninin yan boslugu, hat kenardan kenara gider. */
 @Composable
 fun AccessScreen(actions: Actions, side: Modifier) {
     val s by XrState.flow.collectAsState()
@@ -98,8 +97,6 @@ fun AccessScreen(actions: Actions, side: Modifier) {
             Spacer(Modifier.height(32.dp))
             LineQuality(line)
             Tips(s, actions)
-            Spacer(Modifier.height(32.dp))
-            Sites(s)
             AnimatedVisibility(s.active && s.method != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Section("Bağlantı", Modifier.padding(top = 32.dp)) {
                     InfoRow("Yöntem", s.method ?: "")
@@ -141,24 +138,6 @@ private fun Figure(value: String, unit: String, label: String, color: Color) {
             if (unit.isNotEmpty()) Text(unit, style = Type.body, color = C.muted, modifier = Modifier.alignByBaseline())
         }
         Text(label, style = Type.small, color = C.muted)
-    }
-}
-
-@Composable
-private fun Sites(s: UiState) {
-    val prefs = Prefs(LocalContext.current)
-    val hosts = if (s.results.isNotEmpty()) s.results.map { it.host } else Prober.parseHosts(prefs.targets)
-    if (hosts.isEmpty()) return
-    Section("Test siteleri", Modifier.animateContentSize()) {
-        hosts.forEachIndexed { i, host ->
-            if (i > 0) Rule()
-            val r = s.results.firstOrNull { it.host == host }
-            InfoRow(
-                host,
-                when { r?.ok == true -> "açılıyor"; r != null -> r.detail; s.phase == Phase.On -> "deneniyor"; else -> "denenmedi" },
-                if (r?.ok == false) C.bad else C.muted,
-            )
-        }
     }
 }
 

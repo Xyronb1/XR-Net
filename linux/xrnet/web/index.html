@@ -11,7 +11,7 @@
 <style>
 /* Tek fikir: ekranı boydan boya geçen hat ve ortasındaki şalter. Siyah üstüne beyaz; kırmızı sadece kopuk/kayıp.
    Hattın kendisi gri kalır (--wire akım varken, --idle yokken) ki üstünden geçen beyaz nokta görünsün. */
-:root{--bg:#000;--field:#121212;--line:#2e2e2e;--faint:#6e6e6e;--muted:#aaa;--ink:#fff;--amp:#fff;--onamp:#000;--wire:#8c8c8c;--idle:#4a4a4a;--bad:#f2836c;
+:root{--bg:#000;--field:#121212;--line:#2e2e2e;--faint:#6e6e6e;--muted:#aaa;--ink:#ffffff;--amp:#fff;--onamp:#000;--wire:#8c8c8c;--idle:#4a4a4a;--bad:#f2836c;
 color-scheme:dark;scrollbar-color:var(--faint) transparent;--ease:cubic-bezier(.2,.7,.2,1);--spring:cubic-bezier(.3,1.5,.5,1);--pad:clamp(20px,4vw,44px)}
 /* telefondaki yazı tipleri (Roboto, Apache 2.0): gövde normal; durum, sayılar ve düğmeler dar */
 @font-face{font-family:"XR";font-weight:400;src:url(/fonts/Roboto-Regular.ttf)}
@@ -78,7 +78,7 @@ main.upd #upd{display:block;animation:page .34s var(--ease)}
 #ends{display:grid;grid-template-columns:1fr minmax(0,340px) 1fr;align-items:center;gap:16px;padding:0 var(--pad);margin-top:-30px;position:relative;pointer-events:none;color:var(--muted);font-size:14px}
 #ends b{display:block;color:var(--ink);font-weight:700;font-size:15px}
 #ends div:last-child{text-align:right}
-#cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:0 clamp(28px,6vw,84px);padding:30px var(--pad) 0;max-width:1240px;margin:0 auto}
+#cols{padding:30px var(--pad) 0;max-width:1240px;margin:0 auto}
 #cols h2{margin-top:0}
 #figs{display:flex;gap:34px}
 #figs div{min-width:92px}
@@ -132,8 +132,6 @@ linear-gradient(currentColor,currentColor) 0 15.75px/7px 2.5px no-repeat,linear-
 .field>label{width:120px;flex:none}
 #preview{border-left:2px solid var(--amp);padding:4px 0 4px 16px;margin-top:20px;color:var(--muted);white-space:pre-line}
 textarea{width:100%;height:120px;resize:vertical;display:block}
-#logp{max-width:none;height:100%}
-#log{height:100%;font:13px/1.65 "JetBrains Mono","Ubuntu Mono","DejaVu Sans Mono",monospace;overflow:auto;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,24px);background:var(--ink);color:var(--bg);border-radius:12px;padding:11px 20px;
 opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none;max-width:80%}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -141,7 +139,7 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
 #offline{position:fixed;inset:0;background:var(--bg);display:none;place-content:center;gap:8px;padding:40px}
 #offline.show{display:grid}
 #offline b{font-size:24px}
-@media (max-width:760px){#cols,#boostgrid{grid-template-columns:minmax(0,1fr)}#cols>*+*{margin-top:30px}#speed{position:static}header{flex-wrap:wrap}header strong{margin-right:auto}#tabs{order:3;width:100%;overflow:auto}.nav:first-child{padding-left:0}}
+@media (max-width:760px){#boostgrid{grid-template-columns:minmax(0,1fr)}#speed{position:static}header{flex-wrap:wrap}header strong{margin-right:auto}#tabs{order:3;width:100%;overflow:auto}.nav:first-child{padding-left:0}}
 @media (max-width:760px){#ends{grid-template-columns:1fr 1fr}#go{order:3;grid-column:1/-1;width:100%}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -153,7 +151,6 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
     <button class="nav sel" data-p="access" aria-current="page">Bağlantı</button>
     <button class="nav" data-p="boost">Hız</button>
     <button class="nav" data-p="adv">Ayarlar</button>
-    <button class="nav" data-p="logp">Günlük</button>
     <span id="marker" aria-hidden="true"></span>
   </nav>
   <button id="upbtn" class="num" hidden></button>
@@ -180,13 +177,6 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
         <canvas id="strip" aria-hidden="true"></canvas>
         <p class="note" id="lnote">Saniyede bir gerçek ping. Kırmızı çizgi kaybolan paket.</p>
         <label class="sw" style="margin-top:14px"><input type="checkbox" id="autostart"><i></i><span>Bilgisayar açılınca kendiliğinden bağlan</span></label>
-      </div>
-      <div>
-        <h2><label for="targets">Sende açılmayan siteler</label></h2>
-        <div id="sites"></div>
-        <div class="row" style="margin-top:12px"><input type="text" id="targets" class="grow" placeholder="discord.com, roblox.com" autocomplete="off" spellcheck="false">
-          <button class="btn" id="savet">Kaydet</button></div>
-        <p class="note" style="margin-top:8px">Bağlantı bu sitelerle denenir. Virgülle ayır, en fazla 6.</p>
       </div>
     </div>
   </section>
@@ -251,7 +241,6 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
     <div class="btnrow"><button class="btn pri" id="saveadv">Kaydet ve uygula</button><button class="btn" id="defaults">Varsayılan</button><span class="muted grow" style="text-align:right" id="ver"></span></div>
   </section>
 
-  <section class="page" id="logp"><div id="log" tabindex="0" aria-label="Günlük"></div></section>
 </main>
 <div id="toast" role="status"></div>
 <div id="offline" role="alert"><b>XR Net servisine ulaşılamıyor</b><span class="muted">Uygulama menüsünden XR Net'i tekrar aç ya da terminalde <code>xrnet</code> yaz.</span></div>
@@ -262,7 +251,7 @@ const still=matchMedia("(prefers-reduced-motion:reduce)").matches;
 let token=sessionStorage.getItem("xrt")||"";
 const m=location.hash.match(/t=([0-9a-f]+)/);
 if(m){token=m[1];sessionStorage.setItem("xrt",token);history.replaceState(null,"",location.pathname);}
-let S=null,logSeq=0,editing=false,advDirty=false,page="access";
+let S=null,advDirty=false,page="access";
 
 async function api(path,body){
   const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"X-XRNet-Token":token,"Content-Type":"application/json"},
@@ -291,7 +280,7 @@ navs.forEach((b,i)=>b.onclick=()=>{
   navs.forEach(x=>{const on=x===b;x.classList.toggle("sel",on);if(on)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current")});
   mark(b);page=b.dataset.p;$("#main").style.setProperty("--dir",i>from?1:-1);$("#main").scrollTop=0;
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("show",p.id===page));
-  if(page==="logp")$("#log").scrollTop=1e9;if(page==="boost")wake();if(page==="access"){hat.wake();strip.wake()}
+  if(page==="boost")wake();if(page==="access"){hat.wake();strip.wake()}
 });
 {const m=$("#marker");m.style.transition="none";mark(navs[0]);requestAnimationFrame(()=>requestAnimationFrame(()=>m.style.transition=""))}
 
@@ -367,13 +356,9 @@ function swap(sel,text){const e=$(sel);if(e.textContent===text)return;e.textCont
 
 // ---------- bağlantı
 $("#go").onclick=()=>act("toggle");
-$("#targets").onkeydown=e=>{if(e.key==="Enter")$("#savet").click()};
-$("#savet").onclick=()=>act("config",{config:{targets:$("#targets").value}},"Test siteleri kaydedildi");
-$("#targets").onfocus=()=>editing=true;$("#targets").onblur=()=>setTimeout(()=>editing=false,300);
 $("#autostart").onchange=e=>act("config",{config:{autostart:e.target.checked},apply:false});
 $("#pin").onclick=()=>act("pin",{on:!(S&&S.pinned.on)},S&&S.pinned.on?"Başlangıçtan çıkarıldı":"Başlangıca sabitlendi");
 
-let sitesKey="";
 function renderAccess(e){
   const go=$("#go"),run=e.state==="on"||e.state==="working";
   go.textContent=e.state==="on"?"Kapat":e.state==="working"?"Vazgeç":e.state==="error"?"Tekrar dene":"Aç";go.classList.toggle("pri",!run);
@@ -382,11 +367,6 @@ function renderAccess(e){
   $("#st").style.color=cut||e.state==="error"?"var(--bad)":"";
   swap("#isp",e.isp&&e.isp.isp?e.isp.isp:"Sağlayıcı");
   swap("#prof",e.profile?e.profile.name:e.state==="working"?"yöntem aranıyor":"hazır");
-  const r=e.results||[],rows=S.config.targets.map(h=>{const x=r.find(y=>y.host===h);return[h,x?x.ok?"açılıyor":x.detail:run?"deneniyor":"denenmedi",x&&!x.ok]});
-  const key=JSON.stringify(rows);
-  if(key!==sitesKey){sitesKey=key;const box=$("#sites");box.textContent="";
-    for(const[h,t,bad]of rows){const d=document.createElement("div");d.className="kv";const a=document.createElement("span"),b=document.createElement("span");a.textContent=h;b.textContent=t;b.className="swap"+(bad?" bad":"");d.append(a,b);box.append(d)}}
-  if(!editing)$("#targets").value=S.config.targets.join(", ");
   $("#autostart").checked=!!S.config.autostart;
   const p=$("#pin");p.setAttribute("aria-pressed",S.pinned.on);p.textContent=S.pinned.on?"Başlangıçta sabit":"Başlangıca sabitle";
   p.title=S.pinned.on?"Bilgisayar açılınca arka planda başlar ("+S.pinned.kind+"). Kaldırmak için tıkla.":"Bilgisayar açılınca XR Net arka planda başlasın";
@@ -496,10 +476,6 @@ $("#saveadv").onclick=async()=>{const cfg={mode:adv.mode,profile:$("#profsel").v
   const r=await act("config",{config:cfg},"Kaydedildi"+(S.engine.state==="on"?", yeniden bağlanıyor":""));if(r)advDirty=false};
 $("#defaults").onclick=async()=>{await act("defaults",{},"Varsayılan ayarlar yüklendi");advDirty=false;setTimeout(loadAdv,300)};
 
-// ---------- gunluk
-function renderLog(lines){if(!lines.length)return;const el=$("#log"),atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;
-  el.textContent+=lines.map(l=>l.line).join("\n")+"\n";logSeq=lines[lines.length-1].seq;
-  if(el.textContent.length>120000)el.textContent=el.textContent.slice(-90000);if(atEnd)el.scrollTop=1e9}
 
 // ---------- güncelleme. Uyarı pencere açılınca sürüm başına bir kez çıkar; dördüncü güncellemede servis erişimi kilitler.
 const opened=performance.now();let upBusy="";
@@ -531,9 +507,9 @@ let first="";
 let fails=0,timer=null;
 async function poll(now){
   clearTimeout(timer);
-  try{S=await api("/api/state?log="+logSeq);fails=0;$("#offline").classList.remove("show");
+  try{S=await api("/api/state?log=999999999");fails=0;$("#offline").classList.remove("show");
     if(first&&first!==S.version){location.reload();return}first=S.version;renderUpdate(S.update);
-    renderAccess(S.engine);renderLine(S.line);renderSpeed(S.speed);renderTweaks(S.tweaks);renderSysdns(S.sysdns);renderLog(S.log);
+    renderAccess(S.engine);renderLine(S.line);renderSpeed(S.speed);renderTweaks(S.tweaks);renderSysdns(S.sysdns);
     $("#ver").textContent="XR Net "+S.version;if(!advDirty&&!adv.loaded){adv.loaded=1;loadAdv()}else if(!advDirty)loadAdvSoft();
   }catch(e){if(++fails>(upBusy==="installing"?120:3))$("#offline").classList.add("show")}
   const busy=S&&(S.speed.running||S.update.step==="downloading"||S.engine.state==="working");

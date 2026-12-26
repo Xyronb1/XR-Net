@@ -40,7 +40,6 @@ data class UiState(
     val title: String = "Kapalı",
     val sub: String = "Engelli siteler açılmaz",
     val method: String? = null,
-    val results: List<ProbeResult> = emptyList(),
     val up: Long = 0,
     val down: Long = 0,
     val conns: Int = 0,
@@ -128,9 +127,6 @@ class Prefs(ctx: Context) {
     var tipsHidden: Boolean
         get() = p.getBoolean("tipsHidden", false)
         set(v) = p.edit().putBoolean("tipsHidden", v).apply()
-    var targets: String
-        get() = p.getString("targets", DEFAULT_TARGETS) ?: DEFAULT_TARGETS
-        set(v) = p.edit().putString("targets", v).apply()
 
     /** Son kontrolde guncelleme zorunluydu: deger, o sirada kurulu surum numarasi. */
     var mustFrom: Long
@@ -280,7 +276,7 @@ class XrVpnService : VpnService() {
         @Volatile private var lineChanged = false
         private val wake = Object()
         private val hosts = listOf(Prober.CONTROL) +
-            Prober.parseHosts(prefs.targets).ifEmpty { Prober.parseHosts(Prefs.DEFAULT_TARGETS) }
+            Prober.parseHosts(Prefs.DEFAULT_TARGETS)
         private val line = LineMonitor(this@XrVpnService) {
             lineChanged = true
             wakeUp()
@@ -558,7 +554,7 @@ class XrVpnService : VpnService() {
         private fun waiting(res: List<ProbeResult>) {
             XrState.set {
                 it.copy(phase = Phase.Error, title = "İnternet bekleniyor", sub = "Bağlantı gelince kendiliğinden devam eder",
-                    method = method.name, results = res.drop(1), active = true)
+                    method = method.name, active = true)
             }
             updateNotification("İnternet bekleniyor", "Bağlantı gelince kendiliğinden devam eder")
         }
@@ -579,7 +575,7 @@ class XrVpnService : VpnService() {
             val sub = "$ok/${targets.size} test sitesi açık"
             XrState.set {
                 it.copy(phase = Phase.On, title = if (all) "Erişim açık" else if (ok == 0) "Açık, siteler açılmadı" else "Kısmen açık",
-                    sub = sub, method = method.name, results = targets, active = true, since = openedAt)
+                    sub = sub, method = method.name, active = true, since = openedAt)
             }
             saveLine()
             updateNotification(if (all) "DPI açık" else "DPI kısmen açık", "${method.name} · $sub")

@@ -152,7 +152,6 @@ namespace XRNet
         public IspInfo Isp { get; private set; }
         public DpiProfile ActiveProfile { get { var a = active; return a != null ? a.Profile : null; } }
         public string ActiveArgs { get { var a = active; return a != null ? a.Args : null; } }
-        public List<ProbeResult> LastProbe { get; private set; }
 
         /// <summary>Durum değişince (arka plan iş parçacığından) tetiklenir.</summary>
         public event Action Changed;
@@ -163,7 +162,6 @@ namespace XRNet
             StatusText = "Kapalı";
             SubText = "Engelli siteler açılmaz";
             Isp = new IspInfo();
-            LastProbe = new List<ProbeResult>();
         }
 
         private void Notify()
@@ -226,11 +224,6 @@ namespace XRNet
         }
 
         // ---------- Hedef siteler ----------
-
-        public static List<string> GetTargets()
-        {
-            return ParseHosts(Settings.Store.Get("targets", DefaultTargets));
-        }
 
         public static List<string> ParseHosts(string raw, int max = 6)
         {
@@ -589,8 +582,7 @@ namespace XRNet
             if (waitForNetwork && !WaitForNetwork(token)) return;
             BeginIspLookup();
 
-            var targets = GetTargets();
-            if (targets.Count == 0) targets = ParseHosts(DefaultTargets);
+            var targets = ParseHosts(DefaultTargets);
             var hosts = new List<string> { ControlHost };
             hosts.AddRange(targets);
             string key = string.Join(",", targets);
@@ -752,7 +744,6 @@ namespace XRNet
                 if (Isp.Asn != "unknown") Settings.Store.Set("profile." + Isp.Asn, run.Profile.Id);
                 acceptedProfileId = run.Profile.Id;
             }
-            LastProbe = targetRes;
             watchHosts = res.Select(r => r.Host).ToList();
             watchOk = ok;
             failStreak = 0;
@@ -1132,7 +1123,6 @@ namespace XRNet
                 if (failStreak > 0 || partialStreak > 0 || netDown || ok > watchOk)
                 {
                     Log.Info("Bekçi: bağlantı normale döndü");
-                    LastProbe = res.Skip(1).ToList();
                     WatchStatus(token, ok == res.Count - 1 ? "Erişim açık" : "Kısmen açık",
                         string.Format("{0}/{1} test sitesi açık · bağlantı toparlandı", ok, res.Count - 1));
                 }
@@ -1172,9 +1162,7 @@ namespace XRNet
                 // Yenilemek de yetmedi: büyük ihtimalle sitenin kendi sorunu. Açılınca durum kendiliğinden düzelir.
                 partialStreak = 0;
                 watchOk = ok;
-                LastProbe = res.Skip(1).ToList();
-                WatchStatus(token, "Kısmen açık", string.Format("{0}/{1} test sitesi açık · {2} cevap vermiyor. Kapatıp açınca başka ayarlar denenir.", ok, res.Count - 1,
-                    string.Join(", ", res.Skip(1).Where(r => !r.Ok).Select(r => r.Host))));
+                WatchStatus(token, "Kısmen açık", string.Format("{0}/{1} test sitesi açık. Kapatıp açınca başka ayarlar denenir.", ok, res.Count - 1));
                 return WatchOkMs;
             }
 

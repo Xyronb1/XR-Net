@@ -206,6 +206,9 @@ object Updater {
         return flow.value.locked
     }
 
+    /** Zorunlu guncelleme bekliyor olabilir mi; [blocks]'tan farki internete cikmaz. */
+    fun mayBlock(): Boolean = flow.value.locked || prefs.mustFrom == current
+
     fun open() = flow.update { it.copy(open = true) }
 
     fun close() = flow.update { if (it.locked) it else it.copy(open = false) }

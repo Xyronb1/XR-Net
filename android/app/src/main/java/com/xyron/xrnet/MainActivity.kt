@@ -46,9 +46,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.xyron.xrnet.core.Vendor
+import com.xyron.xrnet.core.VendorStep
 import com.xyron.xrnet.ui.AccessScreen
 import com.xyron.xrnet.ui.Actions
 import com.xyron.xrnet.ui.C
+import com.xyron.xrnet.ui.Guide
+import com.xyron.xrnet.ui.GuideScreen
 import com.xyron.xrnet.ui.SettingsScreen
 import com.xyron.xrnet.ui.SpeedScreen
 import com.xyron.xrnet.ui.Tabs
@@ -60,6 +64,9 @@ class MainActivity : ComponentActivity() {
     /** Acilista sirayla istenen izinlerden biri ekranda; ekran donse de unutulmaz. */
     private var asking = false
     private var startAfterVpn = false
+    /** Ayar sayfasina gidildi: siradaki izin, kullanici gercekten geri donunce sorulur. */
+    private var backFromPage = false
+    private var guide by mutableStateOf<Guide?>(null)
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val start = startAfterVpn
         startAfterVpn = false
@@ -68,22 +75,28 @@ class MainActivity : ComponentActivity() {
         askNext()
     }
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askNext() }
-    private val settingsPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { askNext() }
+    private val settingsPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { backFromPage = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         XrState.init(this)
         Updater.init(this)
+        Guard.syncRecents(this)
         val actions = Actions(
             toggle = ::toggle,
             allowBackground = { if (Device.unrestricted) Background.openAppInfo(this) else Background.request(this) },
             appInfo = { Background.openAppInfo(this) },
+            vendor = { step -> showGuide(step) { guide = null } },
+            hideRecents = {
+                Prefs(this).hideRecents = it
+                Guard.syncRecents(this)
+            },
             addTile = ::addTile,
             addWidget = { done -> if (!XrWidget.requestPin(this)) done("Ana ekranda boş yere uzun bas, Widget'lar içinden XR Net'i seç.") },
         )
         setContent {
             SideEffect { applySystemBars() }
-            XrTheme { App(actions) }
+            XrTheme { App(actions, guide) }
         }
         // Hizli ayarlar ya da widget'tan "ac" ile gelindiyse (izin gerekiyordu) hemen baslat
         asking = savedInstanceState?.getBoolean(KEY_ASKING) == true
@@ -102,11 +115,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Device.refresh(this)
         Updater.resumed(this)
+        if (backFromPage) {
+            backFromPage = false
+            askNext()
+        }
     }
 
     override fun onStart() {
         super.onStart()
         Updater.shown()
+        Guard.resume(this, "XR Net açık bırakılmıştı, kaldığı yerden sürüyor")
     }
 
     override fun onStop() {
@@ -130,9 +148,47 @@ class MainActivity : ComponentActivity() {
      */
     private fun askNext() {
         asking = true
-        for (step in Need.entries) if (asked.add(step) && ask(step)) return
+        for (step in Need.entries) {
+            if (step == Need.Vendor) { if (askVendor()) return } else if (asked.add(step) && ask(step)) return
+        }
         asking = false
         Device.refresh(this)
+    }
+
+    /** Xiaomi, Samsung, Huawei...: standart pil izni yetmez, telefonun kendi ayarlari da sirayla istenir. */
+    private fun askVendor(): Boolean {
+        val prefs = Prefs(this)
+        val step = Background.steps.firstOrNull { askedVendor.add(it.id) && Vendor.shouldAsk(Background.granted(this, it), prefs.asks(it.id)) } ?: return false
+        prefs.asked(step.id)
+        showGuide(step, ::askNext)
+        return true
+    }
+
+    /** Once ne yapilacagini anlatir, dokununca telefonun sayfasini acar. [next]: "daha sonra" denince ne olsun. */
+    private fun showGuide(step: VendorStep, next: () -> Unit) {
+        val page = Background.pageIntent(this, step)
+        guide = Guide(step.title, if (page != null) step.how else step.howInfo, open = {
+            guide = null
+            try {
+                settingsPage.launch(page ?: Background.infoIntent(this))
+            } catch (e: Exception) { // sayfa gorunuyor ama acilmiyor: uygulama bilgisi her telefonda var
+                XrState.log("Ayar sayfası açılamadı (${step.id}): ${e.javaClass.simpleName}")
+                if (page != null) showInfoGuide(step, next) else next()
+            }
+        }, later = {
+            guide = null
+            next()
+        })
+    }
+
+    private fun showInfoGuide(step: VendorStep, next: () -> Unit) {
+        guide = Guide(step.title, step.howInfo, open = {
+            guide = null
+            if (!Background.openAppInfo(this)) next() else backFromPage = true
+        }, later = {
+            guide = null
+            next()
+        })
     }
 
     /** Izin eksikse sistemin penceresini acar ve true doner. */
@@ -151,6 +207,7 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "XR Net kendini güncelleyebilsin: bu izni aç, sonra geri dön.", Toast.LENGTH_LONG).show()
                 true
             }
+            Need.Vendor -> false // askVendor
         }
     } catch (e: Exception) { // bu telefonda o sayfa yok: siradaki izne gec
         XrState.log("İzin sayfası açılamadı ($step): ${e.javaClass.simpleName}")
@@ -207,7 +264,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private enum class Need { Notifications, Vpn, Battery, Install }
+    private enum class Need { Notifications, Vpn, Battery, Vendor, Install }
 
     companion object {
         const val EXTRA_AUTOSTART = "autostart"
@@ -215,19 +272,27 @@ class MainActivity : ComponentActivity() {
         private const val KEY_START = "startAfterVpn"
         /** Bu surecte sorulanlar: ekran donunce ya da one gelince bastan sorulmasin. */
         private val asked = HashSet<Need>()
+        private val askedVendor = HashSet<String>()
     }
 }
 
 private val TABS = listOf("Bağlantı", "Hız", "Ayarlar")
 
 @Composable
-private fun App(actions: Actions) {
+private fun App(actions: Actions, guide: Guide?) {
     var tab by rememberSaveable { mutableStateOf(0) }
     val update by Updater.state.collectAsState()
     if (update.info != null && update.open) {
         BackHandler { if (!update.locked) Updater.close() }
         Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             UpdateScreen(update, Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 36.dp))
+        }
+        return
+    }
+    if (guide != null) {
+        BackHandler { guide.later() }
+        Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            GuideScreen(guide, Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 36.dp))
         }
         return
     }

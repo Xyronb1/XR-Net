@@ -48,6 +48,7 @@ import com.xyron.xrnet.Phase
 import com.xyron.xrnet.Prefs
 import com.xyron.xrnet.UiState
 import com.xyron.xrnet.XrState
+import com.xyron.xrnet.core.VendorStep
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -56,6 +57,9 @@ class Actions(
     val toggle: () -> Unit,
     val allowBackground: () -> Unit,
     val appInfo: () -> Unit,
+    /** Ureticinin ek arka plan ayari icin once anlatim, sonra telefonun sayfasi. */
+    val vendor: (VendorStep) -> Unit,
+    val hideRecents: (Boolean) -> Unit,
     val addTile: ((String) -> Unit) -> Unit,
     val addWidget: ((String) -> Unit) -> Unit,
 )

@@ -226,7 +226,7 @@ Kurulum yönetici şifreni **bir kez** sorar (sudo, doas ya da şifre penceresi)
 1. Bağlantıyı telefonun tarayıcısında aç; `XRNet.apk` iner.
 2. İnen dosyaya dokun. "Bilinmeyen uygulamalar" uyarısı çıkarsa **Ayarlar**'a gir, tarayıcın için **Bu kaynaktan izin ver**'i aç ve geri dön.
 3. **Yükle**'ye dokun, sonra XR Net'i aç.
-4. İlk açılışta gereken izinler arka arkaya sorulur: bildirim (Android 13+), VPN, pil kısıtlaması ve kendini güncelleyebilmesi için uygulama yükleme izni. Vermediğin izin bir sonraki açılışta yeniden sorulur.
+4. İlk açılışta gereken izinler arka arkaya sorulur: bildirim (Android 13+), VPN, pil kısıtlaması ve kendini güncelleyebilmesi için uygulama yükleme izni. Xiaomi, Redmi, Poco, Samsung, Huawei, Honor, Oppo, Realme, OnePlus, Vivo ve Asus telefonlarda markanın kendi arka plan ayarı da (ör. **Otomatik başlatma**) ne yapacağın anlatılarak sorulur. Vermediğin izin sonraki açılışlarda yeniden sorulur; durumu telefondan okunamayan marka ayarları bir kez sorulur, sonra **Ayarlar**'da durur.
 
 Android 5.0 ve üstü telefon ve tabletlerde çalışır; root gerekmez. Android sürümü iki şeyi yapar: **engelli sitelere erişim** ve **hız testi**. Bilgisayar sürümlerindeki hızlandırma ayarları Android'de yoktur, çünkü Android bu ayarlara uygulamaların dokunmasına izin vermez.
 
@@ -300,10 +300,10 @@ Arayüz Windows sürümüyle aynıdır; uygulama menüsünden **XR Net**'i açma
 | Erişimi aç / kapat | **Bağlantı** sekmesinde **Aç**'a bas. İlk seferde Android "bağlantı isteği" (VPN izni) sorar; **Tamam** de |
 | Bildirim panelinden aç / kapat | **Ayarlar → Bildirim paneli düğmesi → Ekle** (Android 13+ tek dokunuş). Eski sürümlerde: paneli iki kez aşağı çek → kalem simgesi → **XR Net**'i sürükle. Sonra uçak modu gibi tek dokunuşla açılıp kapanır (Android 7+) |
 | Ana ekrandan aç / kapat | **Ayarlar → Ana ekran widget'ı → Ekle** |
-| Arka planda kapanmasın | **Ayarlar → Pil kısıtlaması**: telefonun XR Net'i uyutmasını engeller |
+| Arka planda kapanmasın | **Ayarlar → Arka plan** bölümündeki satırların hepsini aç. **Son uygulamalarda gizle** açıkken XR Net çalıştığı sürece kartı orada görünmez, "hepsini temizle" deyince silinmez |
 | Telefon açılınca başlasın | **Ayarlar → Telefon açılınca başlat** |
 | Durumu gör | Açıkken bildirimde **DPI açık** ve kullanılan yöntem yazar; **Kapat** düğmesiyle kapatılır |
-| Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır |
+| Beklenmedik kapanma | Başka bir VPN açılırsa ya da tünel koparsa **DPI kapandı** bildirimi gelir; dokununca uygulama açılır. Telefon XR Net'i kendisi kapatırsa program geri açılmayı dener |
 | Yöntemi elle seç | **Ayarlar → Yöntem**: **Otomatik seç** kapatılınca liste açılır; varsayılan otomatik çalışanı kendisi bulur |
 | Hızını ölç | **Hız** sekmesi → **Hızı ölç** (gecikme, dalgalanma, indirme, yükleme) |
 
@@ -460,6 +460,18 @@ Hayır. Trafiğin hiçbir aracı sunucuya gitmez; doğrudan sitenin kendisine ba
 <summary><b>Hangi siteler açılır?</b></summary>
 <br />
 DPI ya da DNS ile engellenen sitelerin büyük çoğunluğu. XR Net bağlantıyı <code>discord.com</code> ve <code>roblox.com</code> ile dener. IP adresi üzerinden tamamen engellenen siteler bu yöntemle açılmaz.
+</details>
+
+<details>
+<summary><b>Telefonda uygulamaları temizleyince XR Net kapanıyor, ne yapmalıyım?</b></summary>
+<br />
+Xiaomi, Redmi, Poco, Samsung, Huawei, Oppo, Vivo gibi markalar arka plandaki uygulamaları Android'in standardından daha sert kapatır. XR Net açıkken son uygulamalarda görünmez ve kapatılırsa geri açılmayı dener; bunun için <b>Ayarlar → Arka plan</b> bölümündeki izinlerin hepsi açık olmalı. En önemlisi Xiaomi, Redmi ve Poco'da <b>Otomatik başlatma</b>: kapalıyken telefon XR Net'in geri açılmasına izin vermez.
+</details>
+
+<details>
+<summary><b>XR Net açık ama telefonun üstünde VPN simgesi yok</b></summary>
+<br />
+Anahtar ya da VPN simgesini telefonun kendisi çizer; bazı Xiaomi ve Samsung sürümleri onu gizler, uygulamalar bunu değiştiremez. XR Net bu yüzden kendi bildiriminde <b>VPN</b> yazan bir simge gösterir; görünmesi için bildirim izni açık olmalı. HyperOS 3'te telefonun kendi simgesi de açılabilir: <b>Ayarlar → Bildirimler ve durum çubuğu → Simge gösterimini özelleştir → VPN</b> (menü adları sürüme göre değişebilir).
 </details>
 
 <details>

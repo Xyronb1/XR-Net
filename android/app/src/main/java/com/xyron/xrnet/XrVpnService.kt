@@ -83,6 +83,7 @@ object XrState {
         if (old.active != new.active || old.phase != new.phase) appCtx?.let {
             refreshTile(it)
             XrWidget.refresh(it)
+            Guard.syncRecents(it)
         }
     }
 
@@ -127,6 +128,14 @@ class Prefs(ctx: Context) {
     var tipsHidden: Boolean
         get() = p.getBoolean("tipsHidden", false)
         set(v) = p.edit().putBoolean("tipsHidden", v).apply()
+
+    /** Erisim acikken kart son uygulamalarda gorunmesin ([Guard]). */
+    var hideRecents: Boolean
+        get() = p.getBoolean("hideRecents", true)
+        set(v) = p.edit().putBoolean("hideRecents", v).apply()
+    /** Ureticinin ek ayari ([com.xyron.xrnet.core.VendorStep]) acilista kac kez soruldu. */
+    fun asks(step: String): Int = p.getInt("ask_$step", 0)
+    fun asked(step: String) = p.edit().putInt("ask_$step", asks(step) + 1).apply()
 
     /** Son kontrolde guncelleme zorunluydu: deger, o sirada kurulu surum numarasi. */
     var mustFrom: Long
@@ -184,6 +193,15 @@ class XrVpnService : VpnService() {
             shutdown("Erişim kapatıldı", byUser = true)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SHOW) { // Android 14+: kalici bildirim kaydirilip silinebiliyor, simgesi de gidiyor
+            if (session == null) finish(startId) else try { goForeground(shownTitle, shownText) } catch (_: Exception) {}
+            return if (session == null) START_NOT_STICKY else START_STICKY
+        }
+        if (intent == null && !Prefs(this).wantOn) { // surec olmus, sistem servisi geri getirmis; ama kullanici kapatmisti
+            finish(startId)
+            return START_NOT_STICKY
+        }
+        if (intent == null) XrState.log("Telefon XR Net'i kapatmıştı, sistem geri açtı")
         if (intent?.action == ACTION_LOCK) {
             shutdown(LOCKED, byUser = true)
             return START_NOT_STICKY
@@ -192,10 +210,12 @@ class XrVpnService : VpnService() {
             goForeground("DPI açılıyor…", "Hazırlanıyor")
         } catch (e: Exception) { // Android 12+: arka plandan baslatma engeli
             fail("Başlatılamadı", "Sistem arka planda açmaya izin vermedi, uygulamadan aç")
+            postAlert("Telefon XR Net'i kapattı.")
             stopSelf(startId)
             return START_NOT_STICKY
         }
         cancelAlert()
+        Guard.watch(this)
         // Ac/kapat isleri tek sirada ve ana is parcacigi disinda: hizli ac-kapa yarisi ve donma olmasin
         lifecycle.execute {
             if (session == null) {
@@ -216,6 +236,12 @@ class XrVpnService : VpnService() {
         return START_STICKY
     }
 
+    /** Kart son uygulamalardan silindi. Servis yasamaya devam eder, ama bazi telefonlar surecin tamamini oldurur. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Prefs(this).wantOn) Guard.soon(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onRevoke() = shutdown("Başka bir VPN açıldı, XR Net durdu")
 
     override fun onDestroy() {
@@ -224,6 +250,7 @@ class XrVpnService : VpnService() {
     }
 
     private fun shutdown(reason: String?, byUser: Boolean = false) {
+        if (reason != null) Guard.stop(this) // null: servisi sistem kapatti, yoklama geri acsin
         val id = lastStartId
         session?.running = false
         lifecycle.execute {
@@ -657,18 +684,8 @@ class XrVpnService : VpnService() {
         }
     }
 
-    private fun ensureChannels(nm: NotificationManager) {
-        if (Build.VERSION.SDK_INT < 26) return
-        if (nm.getNotificationChannel(CHANNEL) == null)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "DPI durumu", NotificationManager.IMPORTANCE_LOW))
-        if (nm.getNotificationChannel(CHANNEL_ALERT) == null)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "DPI kapandı uyarısı", NotificationManager.IMPORTANCE_DEFAULT))
-    }
-
-    private val piFlags get() = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
-
-    private fun builder(channel: String) =
-        if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else @Suppress("DEPRECATION") Notification.Builder(this)
+    @Volatile private var shownTitle = ""
+    @Volatile private var shownText = ""
 
     private val notifications get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -684,35 +701,30 @@ class XrVpnService : VpnService() {
 
     /** Kalici durum bildirimi: "DPI açık" + yontem. */
     private fun statusNotification(title: String, text: String): Notification {
+        shownTitle = title
+        shownText = text
         ensureChannels(notifications)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), piFlags)
         val stop = PendingIntent.getService(this, 1, Intent(this, XrVpnService::class.java).setAction(ACTION_STOP), piFlags)
-        return builder(CHANNEL).setSmallIcon(R.drawable.ic_stat)
+        val show = PendingIntent.getService(this, 4, Intent(this, XrVpnService::class.java).setAction(ACTION_SHOW), piFlags)
+        // Telefonun kendi VPN simgesi bazi modellerde gizli (HyperOS, One UI 7); bu bildirimin simgesi "VPN" yazar
+        return builder(this, CHANNEL).setSmallIcon(R.drawable.ic_vpn)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setDeleteIntent(show)
+            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .addAction(@Suppress("DEPRECATION") Notification.Action.Builder(0, "Kapat", stop).build())
             .build()
     }
 
     /** DPI kullanici istemeden kapandiysa gorunur tek seferlik uyari. */
-    private fun postAlert(reason: String) {
-        try {
-            ensureChannels(notifications)
-            val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), piFlags)
-            val n = builder(CHANNEL_ALERT).setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("DPI kapandı")
-                .setContentText(reason)
-                .setStyle(Notification.BigTextStyle().bigText("$reason Tekrar açmak için dokun."))
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build()
-            notifications.notify(ALERT_ID, n)
-        } catch (_: Exception) {
-        }
-    }
+    private fun postAlert(reason: String) = alert(this, reason)
 
     private fun cancelAlert() {
         try { notifications.cancel(ALERT_ID) } catch (_: Exception) {}
@@ -720,6 +732,7 @@ class XrVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.xyron.xrnet.STOP"
+        private const val ACTION_SHOW = "com.xyron.xrnet.SHOW"
         private const val ACTION_LOCK = "com.xyron.xrnet.LOCK"
         private const val LOCKED = "Güncelleyince erişim yeniden açılır."
         /** Ac/kapat isleri surec genelinde tek sirada (hev surecte tek ornek calisir). */
@@ -741,12 +754,56 @@ class XrVpnService : VpnService() {
         /** Bir DNS cevabi + bir TLS el sikismasi en az bu kadar paket eder. */
         private const val MIN_REPLIES = 5L
         private const val FULL_EVERY = 10
-        private const val CHANNEL = "status"
+        /** Ilk surumlerin "status" kanali dusuk onemliydi: bazi telefonlar simgesini durum cubuguna koymuyordu. */
+        private const val CHANNEL_OLD = "status"
+        private const val CHANNEL = "status2"
         private const val NOTIF_ID = 1
         private const val CHANNEL_ALERT = "alert"
         private const val ALERT_ID = 2
         private const val IPPROTO_IP = 0
         private const val IP_TTL = 2
+
+        private val piFlags get() = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+
+        private fun builder(ctx: Context, channel: String) =
+            if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channel) else @Suppress("DEPRECATION") Notification.Builder(ctx)
+
+        private fun ensureChannels(nm: NotificationManager) {
+            if (Build.VERSION.SDK_INT < 26) return
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.deleteNotificationChannel(CHANNEL_OLD)
+                // Orta onem simgeyi durum cubugunda tutar; ses ve titresim yok
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN durumu", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    setShowBadge(false)
+                })
+            }
+            if (nm.getNotificationChannel(CHANNEL_ALERT) == null)
+                nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "DPI kapandı uyarısı", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+
+        /** Servis ayakta degilken de ([Guard]) "kapandi" bildirimi. */
+        fun alert(ctx: Context, reason: String) {
+            try {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                ensureChannels(nm)
+                val open = PendingIntent.getActivity(ctx, 2, Intent(ctx, MainActivity::class.java), piFlags)
+                nm.notify(
+                    ALERT_ID,
+                    builder(ctx, CHANNEL_ALERT).setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle("DPI kapandı")
+                        .setContentText(reason)
+                        .setStyle(Notification.BigTextStyle().bigText("$reason Tekrar açmak için dokun."))
+                        .setContentIntent(open)
+                        .setOnlyAlertOnce(true)
+                        .setAutoCancel(true)
+                        .build(),
+                )
+            } catch (_: Exception) {
+            }
+        }
 
         private fun now() = System.nanoTime() / 1_000_000
 

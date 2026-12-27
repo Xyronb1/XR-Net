@@ -33,6 +33,7 @@ fun SettingsScreen(actions: Actions) {
     val prefs = remember { Prefs(ctx) }
     val s by XrState.flow.collectAsState()
     var boot by remember { mutableStateOf(prefs.startOnBoot) }
+    var hide by remember { mutableStateOf(prefs.hideRecents) }
     var tileMsg by remember { mutableStateOf<String?>(null) }
     var widgetMsg by remember { mutableStateOf<String?>(null) }
     Column {
@@ -46,10 +47,12 @@ fun SettingsScreen(actions: Actions) {
                 Rule()
                 ActionRow("Arka plan kullanımı kısıtlı", "Uygulama bilgisi'nde pil bölümünden kısıtlamayı kaldır.", "Aç") { actions.appInfo() }
             }
-            Background.vendorTip()?.let {
+            for (step in Background.steps) {
                 Rule()
-                ActionRow("Yine de kapanıyorsa", it, "Aç") { actions.appInfo() }
+                ActionRow(step.title, "Kapalıysa telefon XR Net'i kapatabilir.", "Aç", done = step.id in Device.granted) { actions.vendor(step) }
             }
+            Rule()
+            SwitchRow("Son uygulamalarda gizle", "Açıkken XR Net orada görünmez, “hepsini temizle” deyince silinmez.", hide) { hide = it; actions.hideRecents(it) }
             Rule()
             SwitchRow("Telefon açılınca başlat", "Kilidi ilk açtığında XR Net kendiliğinden açılır.", boot) { boot = it; prefs.startOnBoot = it }
         }

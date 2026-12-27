@@ -12,9 +12,9 @@
     "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme"
   ],
   "android": [
+    "Bildirimdeki VPN yazısı kaldırıldı, bildirim eski haline döndü",
     "Son uygulamaları temizleyince kapanmasın diye XR Net açıkken orada görünmez",
     "Telefon XR Net'i kapatırsa kendini geri açmayı dener",
-    "Xiaomi, Samsung, Huawei, Oppo ve Vivo'nun arka plan ayarları açılışta sırayla istenir",
-    "Açıkken durum çubuğunda VPN yazan simge görünür"
+    "Xiaomi, Samsung, Huawei, Oppo ve Vivo'nun arka plan ayarları açılışta sırayla istenir"
   ]
 }

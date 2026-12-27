@@ -60,6 +60,8 @@ class Actions(
     /** Ureticinin ek arka plan ayari icin once anlatim, sonra telefonun sayfasi. */
     val vendor: (VendorStep) -> Unit,
     val hideRecents: (Boolean) -> Unit,
+    /** Xiaomi: telefonun kendi VPN simgesinin ayarini tarif eder. */
+    val vpnIcon: () -> Unit,
     val addTile: ((String) -> Unit) -> Unit,
     val addWidget: ((String) -> Unit) -> Unit,
 )

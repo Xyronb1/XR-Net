@@ -53,11 +53,13 @@ object Background {
 
     // ---------------------------------------------------------------- ureticinin kendi kisitlamalari
 
+    val xiaomi: Boolean get() = Vendor.isXiaomi(Build.MANUFACTURER, Build.BRAND)
+
     val steps: List<VendorStep> by lazy { Vendor.steps(Build.MANUFACTURER, Build.BRAND) }
 
     /** Izin acik mi; telefon soylemiyorsa null. Simdilik sadece Xiaomi'nin otomatik baslatmasi okunabiliyor. */
     fun granted(ctx: Context, step: VendorStep): Boolean? =
-        if (step.id == Vendor.AUTOSTART && Vendor.isXiaomi(Build.MANUFACTURER, Build.BRAND)) miuiAutostart(ctx) else null
+        if (step.id == Vendor.AUTOSTART && xiaomi) miuiAutostart(ctx) else null
 
     /** Ayarin kendi sayfasi; bu telefonda yoksa null ([infoIntent]'e dusulur). */
     fun pageIntent(ctx: Context, step: VendorStep): Intent? = step.pages.firstNotNullOfOrNull { page ->

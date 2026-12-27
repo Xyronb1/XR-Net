@@ -471,7 +471,7 @@ Xiaomi, Redmi, Poco, Samsung, Huawei, Oppo, Vivo gibi markalar arka plandaki uyg
 <details>
 <summary><b>XR Net açık ama telefonun üstünde VPN simgesi yok</b></summary>
 <br />
-Anahtar ya da VPN simgesini telefonun kendisi çizer; bazı Xiaomi ve Samsung sürümleri onu gizler, uygulamalar bunu değiştiremez. XR Net bu yüzden kendi bildiriminde <b>VPN</b> yazan bir simge gösterir; görünmesi için bildirim izni açık olmalı. HyperOS 3'te telefonun kendi simgesi de açılabilir: <b>Ayarlar → Bildirimler ve durum çubuğu → Simge gösterimini özelleştir → VPN</b> (menü adları sürüme göre değişebilir).
+Anahtar ya da VPN simgesini telefonun kendisi çizer; bazı Xiaomi ve Samsung sürümleri onu gizler ve uygulamalar bunu değiştiremez. Bağlantıyı etkilemez. HyperOS 3'te simgenin kendi anahtarı var: <b>Ayarlar → Bildirimler ve durum çubuğu → Simge gösterimini özelleştir → VPN</b> (menü adları sürüme göre değişebilir). XR Net bu yolu Xiaomi, Redmi ve Poco'da <b>Ayarlar → VPN simgesi görünmüyorsa</b> satırında da gösterir.
 </details>
 
 <details>

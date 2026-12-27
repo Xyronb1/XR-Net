@@ -193,10 +193,6 @@ class XrVpnService : VpnService() {
             shutdown("Erişim kapatıldı", byUser = true)
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_SHOW) { // Android 14+: kalici bildirim kaydirilip silinebiliyor, simgesi de gidiyor
-            if (session == null) finish(startId) else try { goForeground(shownTitle, shownText) } catch (_: Exception) {}
-            return if (session == null) START_NOT_STICKY else START_STICKY
-        }
         if (intent == null && !Prefs(this).wantOn) { // surec olmus, sistem servisi geri getirmis; ama kullanici kapatmisti
             finish(startId)
             return START_NOT_STICKY
@@ -684,9 +680,6 @@ class XrVpnService : VpnService() {
         }
     }
 
-    @Volatile private var shownTitle = ""
-    @Volatile private var shownText = ""
-
     private val notifications get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private fun goForeground(title: String, text: String) {
@@ -701,24 +694,15 @@ class XrVpnService : VpnService() {
 
     /** Kalici durum bildirimi: "DPI açık" + yontem. */
     private fun statusNotification(title: String, text: String): Notification {
-        shownTitle = title
-        shownText = text
         ensureChannels(notifications)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), piFlags)
         val stop = PendingIntent.getService(this, 1, Intent(this, XrVpnService::class.java).setAction(ACTION_STOP), piFlags)
-        val show = PendingIntent.getService(this, 4, Intent(this, XrVpnService::class.java).setAction(ACTION_SHOW), piFlags)
-        // Telefonun kendi VPN simgesi bazi modellerde gizli (HyperOS, One UI 7); bu bildirimin simgesi "VPN" yazar
-        return builder(this, CHANNEL).setSmallIcon(R.drawable.ic_vpn)
+        return builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setDeleteIntent(show)
-            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .addAction(@Suppress("DEPRECATION") Notification.Action.Builder(0, "Kapat", stop).build())
             .build()
     }
@@ -732,7 +716,6 @@ class XrVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.xyron.xrnet.STOP"
-        private const val ACTION_SHOW = "com.xyron.xrnet.SHOW"
         private const val ACTION_LOCK = "com.xyron.xrnet.LOCK"
         private const val LOCKED = "Güncelleyince erişim yeniden açılır."
         /** Ac/kapat isleri surec genelinde tek sirada (hev surecte tek ornek calisir). */
@@ -754,9 +737,9 @@ class XrVpnService : VpnService() {
         /** Bir DNS cevabi + bir TLS el sikismasi en az bu kadar paket eder. */
         private const val MIN_REPLIES = 5L
         private const val FULL_EVERY = 10
-        /** Ilk surumlerin "status" kanali dusuk onemliydi: bazi telefonlar simgesini durum cubuguna koymuyordu. */
-        private const val CHANNEL_OLD = "status"
-        private const val CHANNEL = "status2"
+        private const val CHANNEL = "status"
+        /** Sadece 3.2.3'te vardi, silinir. */
+        private const val CHANNEL_323 = "status2"
         private const val NOTIF_ID = 1
         private const val CHANNEL_ALERT = "alert"
         private const val ALERT_ID = 2
@@ -770,16 +753,9 @@ class XrVpnService : VpnService() {
 
         private fun ensureChannels(nm: NotificationManager) {
             if (Build.VERSION.SDK_INT < 26) return
-            if (nm.getNotificationChannel(CHANNEL) == null) {
-                nm.deleteNotificationChannel(CHANNEL_OLD)
-                // Orta onem simgeyi durum cubugunda tutar; ses ve titresim yok
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN durumu", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    setSound(null, null)
-                    enableVibration(false)
-                    enableLights(false)
-                    setShowBadge(false)
-                })
-            }
+            nm.deleteNotificationChannel(CHANNEL_323)
+            if (nm.getNotificationChannel(CHANNEL) == null)
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "DPI durumu", NotificationManager.IMPORTANCE_LOW))
             if (nm.getNotificationChannel(CHANNEL_ALERT) == null)
                 nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "DPI kapandı uyarısı", NotificationManager.IMPORTANCE_DEFAULT))
         }

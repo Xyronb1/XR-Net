@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** Telefonun kendi ayar sayfasina gondermeden once ne yapilacagini anlatir; o sayfada bizim yazimiz gorunmez. */
-data class Guide(val title: String, val how: String, val open: () -> Unit, val later: () -> Unit)
+data class Guide(val title: String, val why: String, val how: String, val open: () -> Unit, val later: () -> Unit)
 
 @Composable
 fun GuideScreen(g: Guide, modifier: Modifier) {
@@ -27,7 +27,7 @@ fun GuideScreen(g: Guide, modifier: Modifier) {
         Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
             Text(g.title, style = Type.title, color = C.ink)
             Spacer(Modifier.height(6.dp))
-            Text("Bu ayar kapalıyken telefonun, son uygulamaları temizleyince XR Net'i de kapatabilir.", style = Type.body, color = C.muted)
+            Text(g.why, style = Type.body, color = C.muted)
         }
         Spacer(Modifier.height(28.dp))
         Section("Yapılacak") { Text(g.how, style = Type.body, color = C.ink, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) }

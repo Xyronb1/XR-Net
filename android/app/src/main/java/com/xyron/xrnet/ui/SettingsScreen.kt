@@ -58,6 +58,10 @@ fun SettingsScreen(actions: Actions) {
         }
         Spacer(Modifier.height(34.dp))
         Section("Kısayollar") {
+            if (Background.xiaomi) {
+                ActionRow("VPN simgesi görünmüyorsa", "Telefonun gizlediği kendi simgesi ayarlardan açılır.", "Göster") { actions.vpnIcon() }
+                Rule()
+            }
             ActionRow("Bildirim paneli düğmesi", tileMsg ?: "Yukarıdan kaydırıp tek dokunuşla aç, kapat.", "Ekle", done = Device.tile) { actions.addTile { tileMsg = it } }
             Rule()
             ActionRow("Ana ekran widget'ı", widgetMsg ?: "Durumu gösterir, dokununca aç/kapat.", "Ekle", done = Device.widget) { actions.addWidget { widgetMsg = it } }

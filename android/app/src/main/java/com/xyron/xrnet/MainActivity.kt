@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
             toggle = ::toggle,
             allowBackground = { if (Device.unrestricted) Background.openAppInfo(this) else Background.request(this) },
             appInfo = { Background.openAppInfo(this) },
+            vpnIcon = ::showVpnIconGuide,
             vendor = { step -> showGuide(step) { guide = null } },
             hideRecents = {
                 Prefs(this).hideRecents = it
@@ -167,7 +168,7 @@ class MainActivity : ComponentActivity() {
     /** Once ne yapilacagini anlatir, dokununca telefonun sayfasini acar. [next]: "daha sonra" denince ne olsun. */
     private fun showGuide(step: VendorStep, next: () -> Unit) {
         val page = Background.pageIntent(this, step)
-        guide = Guide(step.title, if (page != null) step.how else step.howInfo, open = {
+        guide = Guide(step.title, WHY, if (page != null) step.how else step.howInfo, open = {
             guide = null
             try {
                 settingsPage.launch(page ?: Background.infoIntent(this))
@@ -181,8 +182,26 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /**
+     * Durum cubugundaki VPN simgesini Android cizer (SystemUI, acik VPN varsa); uygulama acip kapatamaz. HyperOS'ta kendi
+     * anahtari var ama sayfasinin herkese acik bir adresi yok: yolu yazilir, ayarlar acilir.
+     */
+    private fun showVpnIconGuide() {
+        guide = Guide(
+            "VPN simgesi",
+            "Durum çubuğundaki VPN simgesini telefonun kendisi gösterir, bazı Xiaomi sürümleri onu gizler.",
+            "Ayarlar açılınca “Bildirimler ve durum çubuğu”na gir, “Simge gösterimini özelleştir”e dokun, VPN'i aç. " +
+                "Menü adları sürüme göre değişebilir; bu seçenek yoksa telefonun sürümü simgeyi hiç göstermiyordur.",
+            open = {
+                guide = null
+                try { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
+            },
+            later = { guide = null },
+        )
+    }
+
     private fun showInfoGuide(step: VendorStep, next: () -> Unit) {
-        guide = Guide(step.title, step.howInfo, open = {
+        guide = Guide(step.title, WHY, step.howInfo, open = {
             guide = null
             if (!Background.openAppInfo(this)) next() else backFromPage = true
         }, later = {
@@ -268,6 +287,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_AUTOSTART = "autostart"
+        private const val WHY = "Bu ayar kapalıyken telefonun, son uygulamaları temizleyince XR Net'i de kapatabilir."
         private const val KEY_ASKING = "asking"
         private const val KEY_START = "startAfterVpn"
         /** Bu surecte sorulanlar: ekran donunce ya da one gelince bastan sorulmasin. */

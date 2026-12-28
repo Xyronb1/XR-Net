@@ -23,6 +23,12 @@
 <img src="https://img.shields.io/badge/dil-Türkçe-000000?style=flat-square" alt="Türkçe" />
 <img src="https://img.shields.io/badge/lisans-Apache--2.0-000000?style=flat-square" alt="Apache 2.0 lisansı" />
 
+<br />
+
+<a href="../../releases"><img src="https://img.shields.io/github/downloads/Xyronb1/XR-Net/XRNet.exe?displayAssetName=false&style=flat-square&color=000000&logo=windows&logoColor=white&label=Windows%20indirme" alt="Windows indirme sayısı" /></a>
+<a href="../../releases"><img src="https://img.shields.io/github/downloads/Xyronb1/XR-Net/XRNet.apk?displayAssetName=false&style=flat-square&color=000000&logo=android&logoColor=white&label=Android%20indirme" alt="Android indirme sayısı" /></a>
+<a href="../../releases"><img src="https://img.shields.io/github/downloads/Xyronb1/XR-Net/xrnet-linux.tar.gz?displayAssetName=false&style=flat-square&color=000000&logo=linux&logoColor=white&label=Linux%20indirme" alt="Linux indirme sayısı" /></a>
+
 <br /><br />
 
 [Neden XR Net?](#-neden-xr-net) ·

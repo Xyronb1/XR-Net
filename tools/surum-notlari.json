@@ -1,20 +1,20 @@
 {
   "windows": [
+    "Sağ üstte “Destek”: XR Net'in GitHub sayfası tek dokunuşla açılır",
+    "Güncelleme ekranında “GitHub'da gör” düğmesi: sürümün sayfası tarayıcıda açılır",
     "Günlük sekmesi ve site listesi kaldırıldı, ekran sadeleşti",
-    "Silinen ya da bozulan dosyalarını kendi içinden onarıyor",
-    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme",
-    "Kendini güncelliyor; siyah üstüne beyaz yeni görünüm"
+    "Silinen ya da bozulan dosyalarını kendi içinden onarıyor"
   ],
   "linux": [
+    "Sağ üstte “Destek”: XR Net'in GitHub sayfası tek dokunuşla açılır",
+    "Güncelleme ekranında “GitHub'da gör” düğmesi: sürümün sayfası tarayıcıda açılır",
     "Günlük sekmesi ve site listesi kaldırıldı, ekran sadeleşti",
-    "Hattaki nokta ve şalter animasyonunun donması düzeldi",
-    "Program kendini günceller: Güncelle'ye bas ya da xrnet update yaz",
-    "Discord sesli sohbette \"RTC bağlanıyor\" takılmasına karşı düzeltme"
+    "Hattaki nokta ve şalter animasyonunun donması düzeldi"
   ],
   "android": [
-    "Bildirimdeki VPN yazısı kaldırıldı, bildirim eski haline döndü",
+    "Sağ üstte “Destek”: XR Net'in GitHub sayfası tek dokunuşla açılır",
+    "Güncelleme ekranında “GitHub'da gör” düğmesi: sürümün sayfası tarayıcıda açılır",
     "Son uygulamaları temizleyince kapanmasın diye XR Net açıkken orada görünmez",
-    "Telefon XR Net'i kapatırsa kendini geri açmayı dener",
-    "Xiaomi, Samsung, Huawei, Oppo ve Vivo'nun arka plan ayarları açılışta sırayla istenir"
+    "Telefon XR Net'i kapatırsa kendini geri açmayı dener"
   ]
 }

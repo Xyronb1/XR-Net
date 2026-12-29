@@ -19,6 +19,8 @@ namespace XRNet
     {
         public Version Version;
         public string Tag, File, Sha256;
+        /// <summary>Sürümün GitHub sayfası; kullanıcı "GitHub'da gör"e basınca tarayıcıda açılır.</summary>
+        public string Page { get { return Web.Home + "/releases/" + (Tag == null ? "latest" : "tag/" + Tag); } }
         public long Size;
         public string[] Notes;
         /// <summary>Bugüne kadar yayınlanan sürümler; kaç güncelleme atlandığı buradan sayılır.</summary>

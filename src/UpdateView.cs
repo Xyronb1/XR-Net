@@ -6,13 +6,26 @@ using System.Windows.Forms;
 
 namespace XRNet
 {
+    /// <summary>Kullanıcı isteyince tarayıcıda açılan sayfalar.</summary>
+    internal static class Web
+    {
+        public const string Home = "https://github.com/Xyronb1/XR-Net";
+
+        /// <summary>Program yönetici yetkisiyle çalışır; tarayıcı o yetkiyi almasın diye adres Gezgin üzerinden açılır.</summary>
+        public static void Open(string url)
+        {
+            try { using (System.Diagnostics.Process.Start("explorer.exe", "\"" + url + "\"")) { } }
+            catch (Exception ex) { Log.Info("Sayfa açılamadı: {0}", ex.Message); }
+        }
+    }
+
     /// <summary>
     /// Güncelleme ekranı: sayfaların üstünü kaplar. Hat burada ilerleme çubuğudur, indikçe beyaz soldan sağa yürür.
     /// </summary>
     internal sealed class UpdateView : XControl
     {
         private readonly SwapText title, sub;
-        private readonly FlatButton go, later;
+        private readonly FlatButton go, later, page;
         private UpdateInfo info;
         private UpdateStep step;
         private bool forced;
@@ -29,9 +42,11 @@ namespace XRNet
             sub = new SwapText(Theme.F(11f), Theme.Muted, StringAlignment.Near) { Bounds = new Rectangle(x - Theme.S(2), title.Bottom, w, Theme.S(24)) };
             go = new FlatButton("Güncelle", true) { TextSize = 14f, Bounds = new Rectangle((size.Width - Theme.S(320)) / 2, Theme.S(250), Theme.S(320), Theme.S(56)) };
             later = new FlatButton("Daha sonra", false) { TextSize = 11f, Bounds = new Rectangle(go.Left, go.Bottom + Theme.S(10), go.Width, Theme.S(42)) };
+            page = new FlatButton("GitHub'da gör", false) { TextSize = 10f, Bounds = new Rectangle(size.Width - x - Theme.S(136), later.Bottom + Theme.S(20), Theme.S(136), Theme.S(36)) };
+            page.Click += (s, e) => { if (info != null) Web.Open(info.Page); };
             go.Click += (s, e) => { if (go.Enabled && InstallClicked != null) InstallClicked(); };
             later.Click += (s, e) => { if (LaterClicked != null) LaterClicked(); };
-            Controls.Add(title); Controls.Add(sub); Controls.Add(go); Controls.Add(later);
+            Controls.Add(title); Controls.Add(sub); Controls.Add(go); Controls.Add(later); Controls.Add(page);
         }
 
         /// <param name="left">Bundan sonra ertelenebilecek güncelleme sayısı; forced ise erteleme yok, program kilitli.</param>

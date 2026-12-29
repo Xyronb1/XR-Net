@@ -4,13 +4,17 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -28,6 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.xyron.xrnet.R
 import com.xyron.xrnet.UpdateState
 import com.xyron.xrnet.UpdateStep
 import com.xyron.xrnet.Updater
@@ -85,6 +91,8 @@ fun UpdateScreen(u: UpdateState, modifier: Modifier) {
                     if (i > 0) Rule()
                     Text(note, style = Type.body, color = C.ink, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
                 }
+                Rule()
+                ActionRow("Sürümün sayfası", "Bütün değişiklikler orada yazar.", "GitHub'da gör") { Updater.openPage(ctx, info) }
             }
         }
         Spacer(Modifier.height(32.dp))
@@ -109,6 +117,20 @@ private fun ProgressLine(value: Float) {
     val x by animateFloatAsState(value, tween(200), label = "update")
     Box(Modifier.fillMaxWidth().height(3.dp).background(C.line).semantics { progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f) }) {
         Box(Modifier.fillMaxWidth().height(3.dp).graphicsLayer { scaleX = x; transformOrigin = TransformOrigin(0f, 0.5f) }.background(C.amp))
+    }
+}
+
+/** Sag ustteki "Destek": projenin GitHub sayfasini tarayicida acar. */
+@Composable
+fun SupportButton() {
+    val ctx = LocalContext.current
+    Row(
+        Modifier.clip(ButtonShape).clickable(role = Role.Button, onClickLabel = "GitHub sayfasını aç") { Updater.openHome(ctx) }
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_github), contentDescription = null, tint = C.muted, modifier = Modifier.size(16.dp))
+        Text("Destek", style = Type.small, color = C.muted)
     }
 }
 

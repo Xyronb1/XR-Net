@@ -38,7 +38,9 @@ header strong{font-size:21px;font-weight:700;margin-right:26px}
 #marker{position:absolute;left:0;bottom:4px;height:2px;width:100px;background:var(--amp);transform-origin:left;transition:transform .38s var(--ease)}
 #upbtn{margin-left:auto;margin-right:22px;min-height:44px}
 #upbtn[hidden]{display:none}
-#upbtn[hidden]+#pin{margin-left:auto}
+#upbtn[hidden]+#support{margin-left:auto}
+#support{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin-right:22px;color:var(--muted);text-decoration:none;transition:color .2s}
+#support:hover{color:var(--ink)}
 #pin{min-height:44px;color:var(--muted);transition:color .2s}
 #pin:hover,#pin[aria-pressed=true]{color:var(--ink)}
 main{flex:1;overflow:hidden auto;min-height:0;--dir:1}
@@ -65,6 +67,9 @@ main.upd #upd{display:block;animation:page .34s var(--ease)}
 #upline i{display:block;height:100%;background:var(--ink);transform-origin:left;transform:scaleX(0);transition:transform .3s linear}
 #upgo,#uplater{display:block;width:min(100%,340px);margin:0 auto 10px}
 #upgo{min-height:60px;font-size:21px;border-radius:19px}
+#uphead{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:22px 0 8px}
+#uphead h2{margin:0}
+#uppage{display:inline-flex;align-items:center;font-size:15px;text-decoration:none}
 #upnotes{color:var(--muted);list-style:none}
 #upnotes li{padding:3px 0}
 /* bağlantı */
@@ -154,6 +159,7 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
     <span id="marker" aria-hidden="true"></span>
   </nav>
   <button id="upbtn" class="num" hidden></button>
+  <a id="support" href="https://github.com/Xyronb1/XR-Net" target="_blank" rel="noopener noreferrer" title="XR Net'in GitHub sayfası"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>Destek</a>
   <button id="pin" aria-pressed="false">Başlangıca sabitle</button>
 </header>
 <main id="main">
@@ -161,7 +167,7 @@ opacity:0;transition:opacity .25s,transform .35s var(--ease);pointer-events:none
     <div><div id="uptitle"></div><div id="upsub"></div></div>
     <p id="upline" role="progressbar" aria-label="İndirme" aria-valuemin="0" aria-valuemax="100"><i></i></p>
     <div><button class="btn pri" id="upgo">Güncelle</button><button class="btn" id="uplater">Daha sonra</button>
-      <h2>Bu sürümde</h2><ul id="upnotes"></ul></div>
+      <div id="uphead"><h2>Bu sürümde</h2><a class="btn" id="uppage" target="_blank" rel="noopener noreferrer">GitHub'da gör</a></div><ul id="upnotes"></ul></div>
   </section>
   <section class="page show" id="access">
     <div id="top">
@@ -496,6 +502,7 @@ function renderUpdate(u){
   $("#upline").setAttribute("aria-valuenow",u.step==="installing"?100:pct);
   $("#upgo").textContent=u.step==="downloading"?"İniyor":u.step==="installing"?"Kuruluyor":u.step==="failed"?"Tekrar dene":"Güncelle";$("#upgo").disabled=busy;
   $("#uplater").textContent=busy?"Geri dön":"Daha sonra";$("#uplater").style.display=u.locked||u.step==="installing"?"none":"";
+  $("#uppage").href="https://github.com/Xyronb1/XR-Net/releases/"+(u.tag?"tag/"+u.tag:"latest");
   const notes=$("#upnotes"),key=u.notes.join("\n");if(notes.dataset.k!==key){notes.dataset.k=key;notes.replaceChildren(...u.notes.map(n=>{const l=document.createElement("li");l.textContent=n;return l}))}
   if(u.locked)coverUpdate(true);
   else if(u.step==="available"&&sessionStorage.getItem("xru")!==u.version){

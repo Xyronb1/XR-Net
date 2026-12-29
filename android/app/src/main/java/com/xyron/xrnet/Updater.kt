@@ -211,6 +211,20 @@ object Updater {
 
     fun open() = flow.update { it.copy(open = true) }
 
+    /** Surumun GitHub sayfasini tarayicida acar; sadece kullanici dokununca. */
+    fun openPage(ctx: Context, info: UpdateInfo) = openUrl(ctx, BASE_URL + "tag/" + info.tag)
+
+    /** "Destek": projenin GitHub sayfasi. */
+    fun openHome(ctx: Context) = openUrl(ctx, "https://github.com/Xyronb1/XR-Net")
+
+    private fun openUrl(ctx: Context, url: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { // tarayici yok
+            XrState.log("Sayfa açılamadı: ${e.javaClass.simpleName}")
+        }
+    }
+
     fun close() = flow.update { if (it.locked) it else it.copy(open = false) }
 
     // ---------------------------------------------------------------- indirme ve kurulum

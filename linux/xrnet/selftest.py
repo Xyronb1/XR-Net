@@ -719,7 +719,7 @@ def update_test():
         u = make()
         check(not u.check(3) and u.found is None, "Yayin yokken guncelleyici sorun cikarmiyor")
         publish("99.0.0", good)
-        check(u.check(3) and u.snapshot()["version"] == "99.0.0", "Yeni surum bulundu")
+        check(u.check(3) and u.snapshot()["version"] == "99.0.0" and u.snapshot()["tag"], "Yeni surum bulundu")
         check(os.path.isfile(os.path.join(u.unpack(u.download(u.found)), "install.sh")) and u.progress == 1, "Indi, ozeti tuttu, acildi")
         cut[0] = 1
         check(os.path.getsize(u.download(u.found)) == len(good), "Yarida kesilen indirme yeniden denendi")

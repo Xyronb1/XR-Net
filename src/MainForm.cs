@@ -200,7 +200,12 @@ namespace XRNet
             pinBtn.Location = new Point(min.Left - pinBtn.Width - Theme.S(6), 0);
             pinBtn.Click += (s, e) => TogglePin();
             updateBtn = new GlyphButton(GlyphDownload, "Güncelleme var") { BackColor = Theme.Bg, Size = new Size(Theme.S(150), titleBar.Height), Active = true, Visible = false };
-            updateBtn.Location = new Point(pinBtn.Left - updateBtn.Width, 0);
+            var support = new GlyphButton(null, "Destek") { AccessibleName = "Destek, GitHub sayfasını aç", BackColor = Theme.Bg, Size = new Size(Theme.S(92), titleBar.Height) };
+            support.Location = new Point(pinBtn.Left - support.Width, 0);
+            support.Click += (s, e) => Web.Open(Web.Home);
+            tip.SetToolTip(support, "XR Net'in GitHub sayfasını tarayıcıda açar.");
+            titleBar.Controls.Add(support);
+            updateBtn.Location = new Point(support.Left - updateBtn.Width, 0);
             updateBtn.Click += (s, e) => OpenUpdateView();
             titleBar.Controls.Add(close); titleBar.Controls.Add(min); titleBar.Controls.Add(pinBtn); titleBar.Controls.Add(updateBtn);
 

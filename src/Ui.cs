@@ -381,6 +381,7 @@ namespace XRNet
         private bool active;
         public bool Active { get { return active; } set { active = value; Invalidate(); } }
 
+        /// <param name="glyph">Simge yazı tipindeki karakter; null ise GitHub simgesi çizilir.</param>
         public GlyphButton(string glyph, string text) { Glyph = glyph; Text = text ?? ""; AccessibleRole = AccessibleRole.PushButton; }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -403,8 +404,45 @@ namespace XRNet
             float iconW = Theme.S(26);
             var size = g.MeasureString(Text, Theme.F(9f));
             float x = (r.Width - iconW - size.Width) / 2;
-            Theme.Draw(g, Glyph, Theme.Icons(10.5f), c, new RectangleF(x, 0, iconW, r.Height));
+            float mark = Theme.S(15);
+            if (Glyph == null) GitHubMark.Draw(g, new RectangleF(x + (iconW - mark) / 2, (r.Height - mark) / 2, mark, mark), c);
+            else Theme.Draw(g, Glyph, Theme.Icons(10.5f), c, new RectangleF(x, 0, iconW, r.Height));
             Theme.Draw(g, Text, Theme.F(9f), c, new RectangleF(x + iconW - Theme.S(4), 0, size.Width + Theme.S(4), r.Height), StringAlignment.Near);
+        }
+    }
+
+    /// <summary>GitHub simgesi (Primer Octicons "mark-github", MIT): 16x16 alanda eğriler.</summary>
+    internal static class GitHubMark
+    {
+        private static readonly float[] P =
+        {
+            6.766f, 11.328f, 4.703f, 11.078f, 3.25f, 9.594f, 3.25f, 7.672f, 3.25f, 6.891f, 3.531f, 6.047f, 4f, 5.484f,
+            3.797f, 4.969f, 3.828f, 3.875f, 4.063f, 3.422f, 4.688f, 3.344f, 5.531f, 3.672f, 6.031f, 4.125f, 6.625f, 3.938f,
+            7.25f, 3.844f, 8.016f, 3.844f, 8.781f, 3.844f, 9.406f, 3.938f, 9.969f, 4.109f, 10.453f, 3.672f, 11.313f, 3.344f,
+            11.938f, 3.422f, 12.156f, 3.844f, 12.188f, 4.937f, 11.984f, 5.469f, 12.484f, 6.062f, 12.75f, 6.859f, 12.75f, 7.672f,
+            12.75f, 9.594f, 11.297f, 11.047f, 9.203f, 11.312f, 9.734f, 11.656f, 10.093f, 12.406f, 10.093f, 13.266f, 10.093f, 13.808f,
+            10.093f, 14.349f, 10.093f, 14.891f, 10.093f, 15.359f, 10.484f, 15.625f, 10.953f, 15.438f, 13.781f, 14.359f, 16f, 11.53f,
+            16f, 8.03f, 16f, 3.61f, 12.406f, 0f, 7.984f, 0f, 3.563f, 0f, 0f, 3.61f, 0f, 8.031f,
+            -0.009f, 11.347f, 2.058f, 14.314f, 5.172f, 15.453f, 5.594f, 15.609f, 6f, 15.328f, 6f, 14.906f, 6f, 14.489f,
+            6f, 14.073f, 6f, 13.656f, 5.781f, 13.75f, 5.5f, 13.812f, 5.25f, 13.812f, 4.219f, 13.812f, 3.61f, 13.25f,
+            3.172f, 12.203f, 3f, 11.781f, 2.812f, 11.531f, 2.453f, 11.484f, 2.266f, 11.469f, 2.203f, 11.391f, 2.203f, 11.297f,
+            2.203f, 11.109f, 2.516f, 10.969f, 2.828f, 10.969f, 3.281f, 10.969f, 3.672f, 11.25f, 4.078f, 11.829f, 4.391f, 12.281f,
+            4.718f, 12.484f, 5.109f, 12.484f, 5.5f, 12.484f, 5.75f, 12.344f, 6.109f, 11.984f, 6.375f, 11.719f, 6.579f, 11.484f,
+            6.766f, 11.328f
+        };
+
+        public static void Draw(Graphics g, RectangleF r, Color c)
+        {
+            float k = r.Width / 16f;
+            var pts = new PointF[P.Length / 2];
+            for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(r.X + P[i * 2] * k, r.Y + P[i * 2 + 1] * k);
+            using (var path = new GraphicsPath())
+            using (var b = new SolidBrush(c))
+            {
+                path.AddBeziers(pts);
+                path.CloseFigure();
+                g.FillPath(b, path);
+            }
         }
     }
 

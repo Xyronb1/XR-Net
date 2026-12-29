@@ -25,6 +25,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -55,6 +56,7 @@ import com.xyron.xrnet.ui.Guide
 import com.xyron.xrnet.ui.GuideScreen
 import com.xyron.xrnet.ui.SettingsScreen
 import com.xyron.xrnet.ui.SpeedScreen
+import com.xyron.xrnet.ui.SupportButton
 import com.xyron.xrnet.ui.Tabs
 import com.xyron.xrnet.ui.UpdateButton
 import com.xyron.xrnet.ui.UpdateScreen
@@ -317,7 +319,10 @@ private fun App(actions: Actions, guide: Guide?) {
         return
     }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        if (update.info != null) UpdateButton(update, Modifier.align(Alignment.End).padding(end = 10.dp))
+        Row(Modifier.align(Alignment.End).padding(end = 10.dp)) {
+            if (update.info != null) UpdateButton(update)
+            SupportButton()
+        }
         AnimatedContent(
             tab, Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
@@ -330,7 +335,7 @@ private fun App(actions: Actions, guide: Guide?) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 val frame = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 22.dp)
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.padding(top = 26.dp, bottom = 36.dp), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.padding(top = 6.dp, bottom = 36.dp), contentAlignment = Alignment.TopCenter) {
                         when (t) {
                             0 -> AccessScreen(actions, frame)
                             1 -> Box(frame) { SpeedScreen() }

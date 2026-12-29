@@ -82,7 +82,7 @@ class Updater(object):
     def snapshot(self):
         f = self.found or {}
         return {"step": self.step, "progress": round(self.progress, 3), "error": self.error, "locked": self.locked,
-                "version": f.get("version"), "notes": f.get("notes", []), "left": max(0, MAX_LATER - f.get("behind", 0))}
+                "version": f.get("version"), "tag": f.get("tag"), "notes": f.get("notes", []), "left": max(0, MAX_LATER - f.get("behind", 0))}
 
     def _apply(self):
         """Kontrolden sonra: zorunlu guncelleme varsa erisimi kapatir, yayindan kaldirildiysa geri acar."""
